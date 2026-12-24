@@ -130,6 +130,14 @@ function local(tz, date) {
   return { day: o.weekday, hours: +o.hour + +o.minute / 60, text: o.hour + ':' + o.minute };
 }
 const isOpen = (s, date) => { const t = local(s.tz, date); return t.day !== 'Sat' && t.day !== 'Sun' && t.hours >= s.open && t.hours < s.close; };
+/** Each session as it stands now, for the assistant: [{ name, kind, open, clock (its local time), flipAt (ms: when it next opens or closes) }]. */
+export function sessionsNow(now = new Date()) {
+  return SESSIONS.map((s) => {
+    const open = isOpen(s, now), first = Math.ceil(now.getTime() / 300000) * 300000; let flipAt = null;
+    for (let t = first; t < first + 4 * 86400000; t += 300000) { if (isOpen(s, new Date(t)) !== open) { flipAt = t; break; } }
+    return { name: s.name, kind: s.kind, open, clock: local(s.tz, now).text, flipAt };
+  });
+}
 
 export class Sessions {
   constructor(root) {

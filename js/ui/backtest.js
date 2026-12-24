@@ -115,11 +115,20 @@ export class Backtest {
     this.msg.replaceChildren(h('p', {}, text), actions ? h('div', { class: 'acts' }, actions.map(([label, fn]) => h('button', { type: 'button', class: 'btn', onclick: fn }, label))) : '');
     this.msg.hidden = false; this.out.hidden = true;
     this.chart.setMarkers([]); this.stakeLine.setData([]); this.holdLine.setData([]);
+    return { error: text };
   }
+  /** For the assistant: choose a rule set (or keep the current one), run it on the chart as it stands, and hand back the result or { error }. */
+  test(id) {
+    if (id && id !== this.strat.id) { this.strat = strategy(id); this.pick.value = this.strat.id; this.drawParams(); store.set('bt', { strat: this.strat.id, params: this.params, side: this.side, cost: this.cost, slip: this.slip }); }
+    clearTimeout(this.timer);
+    this.on = true;
+    return this.run() || { error: 'The test could not run.' };
+  }
+  /** Runs the test and shows it. Returns { error } when there is nothing to test, otherwise the result with what it was run on. */
   run() {
     if (!this.on) return;
     const c = this.chart, m = this.market.get(c.id), tf = c.tfObj(), s = this.strat, p = this.values();
-    if (!m) return;
+    if (!m) return { error: 'No market is selected.' };
     this.sub.textContent = m.ticker + ', ' + tf.label + ' candles';
     this.hint();
     if (!this.market.can(m).candles) return this.stop(m.name + ' has no candles of its own here, so there is nothing to test. Pick a market with native candles: gold, crypto, EUR/USD, GBP/USD, an index or a share.');
@@ -134,6 +143,7 @@ export class Backtest {
     const res = run(bars, s, p, opts);
     this.msg.hidden = true; this.out.hidden = false;
     this.show(res, bars, m, tf, nearby(bars, s, p, opts));
+    return { stats: res.stats, rules: s.name, rulesId: s.id, market: m.ticker, timeframe: tf.id, side: this.side, cost: this.cost, slip: this.slip };
   }
 
   show(res, bars, m, tf, table) {

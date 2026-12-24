@@ -111,6 +111,8 @@ export class ChartPanel {
   }
   tfObj() { return TIMEFRAMES.find((t) => t.id === this.tf) || TIMEFRAMES[3]; }
   save() { store.set('chart.' + this.key, { id: this.id, tf: this.tf, src: this.src, ma: this.ma, hl: this.hl }); }
+  /** Show or hide the moving averages (ma) and the hour high and low lines (hl). Anything left out stays as it is. */
+  overlay({ ma, hl } = {}) { if (ma != null) this.ma = !!ma; if (hl != null) this.hl = !!hl; this.save(); this.drawAverages(); this.drawLevels(); this.paintCtl(); }
 
   /* ---- choosing what to show --------------------------------------------------- */
   show(id, tf) {
