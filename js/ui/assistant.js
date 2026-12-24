@@ -91,7 +91,7 @@ export class Assistant {
     });
   }
   greet() {
-    this.add('bot', [h('p', {}, 'I can read the chart on screen, open markets, draw and write on the chart, set price alerts, check several timeframes, compare markets and run a backtest.'), h('p', { class: 'fine' }, 'Tap \u201cWhat can I do?\u201d below for the full list, or type something like: open bitcoin 15m and mark the levels')]);
+    this.add('bot', [h('p', {}, 'I can read the chart on screen, open markets, draw and write on the chart, mark liquidity, breaks of structure, support, resistance and RSI, set price alerts, check several timeframes, compare markets and run a backtest.'), h('p', { class: 'fine' }, 'Tap \u201cWhat can I do?\u201d below for the full list, or type something like: open bitcoin 15m and mark the levels')]);
   }
 
   /** Send a message: typed, or passed in by a quick-request button. */

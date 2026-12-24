@@ -4,7 +4,8 @@
 
    Two sources:
      Native       candles drawn here from the terminal's own feeds, with volume,
-                  two moving averages and the hour's high and low
+                  two moving averages, the hour's high and low, and an RSI
+                  panel underneath that can be switched on
      TradingView  TradingView's own embedded chart, for markets with no candle
                   feed here, or when you want their data and drawing tools
 
@@ -16,10 +17,12 @@ import { CONFIG, TIMEFRAMES, TAGS } from '../config.js';
 import { h, fmt, dir, sma, store, autoDp, perFrame } from '../util.js';
 import { pal, fade } from '../theme.js';
 import { DrawLayer } from './drawings.js';
+import { rsi as rsiOf } from '../backtest/engine.js';
 
 const LC = window.LightweightCharts;
 const TV_INTERVAL = { '1m': '1', '5m': '5', '15m': '15', '1h': '60', '4h': '240', '1D': 'D', '1W': 'W' };
 const two = (n) => String(n).padStart(2, '0');
+const RSI_INK = '#c792ff';              // the same purple the assistant uses for its RSI marks
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export class ChartPanel {
@@ -28,7 +31,7 @@ export class ChartPanel {
     Object.assign(this, { root, market, bus, key: opts.key || 'main', compact: !!opts.compact });
     const saved = store.get('chart.' + this.key, {});
     this.id = saved.id || opts.id; this.tf = saved.tf || opts.tf || '1h';
-    this.src = saved.src || 'native'; this.ma = saved.ma !== false; this.hl = saved.hl !== false;
+    this.src = saved.src || 'native'; this.ma = saved.ma !== false; this.hl = saved.hl !== false; this.rsiOn = saved.rsi === true;
     this.bars = []; this.token = 0; this.lines = []; this.offs = [];
     this.build();
     bus.on('quote', (id) => { if (id === this.id) { this.paintHead(); this.onSpot(); } });
@@ -49,6 +52,7 @@ export class ChartPanel {
       tfs: h('div', { class: 'seg', role: 'group', 'aria-label': 'Timeframe' }, TIMEFRAMES.map(tfBtn)),
       ma: h('button', { type: 'button', class: 'tog', title: 'Show or hide the 20 and 50 candle moving averages', onclick: () => { this.ma = !this.ma; this.save(); this.drawAverages(); this.paintCtl(); } }, 'MA 20/50'),
       hl: h('button', { type: 'button', class: 'tog', title: 'Mark the high and low of this hour and the hour before', onclick: () => { this.hl = !this.hl; this.save(); this.drawLevels(); this.paintCtl(); } }, 'Hour H/L'),
+      rsi: h('button', { type: 'button', class: 'tog', title: 'Show or hide RSI(14) in a panel under the chart, with lines at 70 and 30', onclick: () => { this.rsiOn = !this.rsiOn; this.save(); this.drawRsi(); this.paintCtl(); } }, 'RSI'),
       pin: h('button', { type: 'button', class: 'tog', onclick: () => this.bus.emit('pin', this.id) }, 'Pin'),
       native: h('button', { type: 'button', onclick: () => this.setSource('native') }, 'Native'),
       tv: h('button', { type: 'button', title: 'TradingView\u2019s chart', onclick: () => this.setSource('tv') }, h('span', { class: 'lbl-long' }, 'TradingView'), h('span', { class: 'lbl-short', 'aria-hidden': 'true' }, 'TV')),   // the short label shows in narrow grid tiles
@@ -62,7 +66,7 @@ export class ChartPanel {
       h('header', { class: 'c-head' },
         h('div', { class: 'c-id' }, e.tick, e.name, e.tag),
         h('div', { class: 'c-quote' }, e.px, e.chg),
-        h('div', { class: 'c-ctl' }, e.tfs, this.compact ? null : e.ma, this.compact ? null : e.hl, this.compact ? null : e.pin, h('div', { class: 'seg src', role: 'group', 'aria-label': 'Chart source' }, e.native, e.tv))),
+        h('div', { class: 'c-ctl' }, e.tfs, this.compact ? null : e.ma, this.compact ? null : e.hl, this.compact ? null : e.rsi, this.compact ? null : e.pin, h('div', { class: 'seg src', role: 'group', 'aria-label': 'Chart source' }, e.native, e.tv))),
       h('div', { class: 'c-body' }, e.legend, e.lw, e.tvBox, e.msg,
         h('i', { class: 'corner tl' }), h('i', { class: 'corner tr' }), h('i', { class: 'corner bl' }), h('i', { class: 'corner br' })),
       e.note);
@@ -110,9 +114,9 @@ export class ChartPanel {
     return this.tfObj().sec >= 86400 ? day + ' ' + d.getFullYear() : DAYS[d.getDay()] + ' ' + day + '  ' + two(d.getHours()) + ':' + two(d.getMinutes());
   }
   tfObj() { return TIMEFRAMES.find((t) => t.id === this.tf) || TIMEFRAMES[3]; }
-  save() { store.set('chart.' + this.key, { id: this.id, tf: this.tf, src: this.src, ma: this.ma, hl: this.hl }); }
-  /** Show or hide the moving averages (ma) and the hour high and low lines (hl). Anything left out stays as it is. */
-  overlay({ ma, hl } = {}) { if (ma != null) this.ma = !!ma; if (hl != null) this.hl = !!hl; this.save(); this.drawAverages(); this.drawLevels(); this.paintCtl(); }
+  save() { store.set('chart.' + this.key, { id: this.id, tf: this.tf, src: this.src, ma: this.ma, hl: this.hl, rsi: this.rsiOn }); }
+  /** Show or hide the moving averages (ma), the hour high and low lines (hl) and the RSI panel (rsi). Anything left out stays as it is. */
+  overlay({ ma, hl, rsi } = {}) { if (ma != null) this.ma = !!ma; if (hl != null) this.hl = !!hl; if (rsi != null) this.rsiOn = !!rsi; this.save(); this.drawAverages(); this.drawLevels(); this.drawRsi(); this.paintCtl(); }
 
   /* ---- choosing what to show --------------------------------------------------- */
   show(id, tf) {
@@ -141,7 +145,7 @@ export class ChartPanel {
     this.stopLive();
     const tv = this.source() === 'tv';
     this.root.classList.toggle('is-tv', tv);
-    if (tv) { this.drawLevels(); this.draw.sync(); this.bus.emit('bars', { key: this.key, id: this.id, tf: this.tf }); return this.mountTv(m); }       // clears the hour lines, and tells the dial and the backtest there are no native candles
+    if (tv) { this.drawLevels(); this.drawRsi(); this.draw.sync(); this.bus.emit('bars', { key: this.key, id: this.id, tf: this.tf }); return this.mountTv(m); }       // clears the hour lines, and tells the dial and the backtest there are no native candles
     this.el.tvBox.replaceChildren();
     this.say('Loading candles\u2026');
     try {
@@ -170,7 +174,7 @@ export class ChartPanel {
     this.hasVolume = bars.some((b) => b.volume > 0);
     this.volume.setData(this.hasVolume ? bars.map((b) => this.volBar(b)) : []);
     this.chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.08, bottom: this.hasVolume ? 0.2 : 0.06 } });
-    this.drawAverages(); this.drawLevels(); this.draw.sync(); this.paintLegend(null);
+    this.drawAverages(); this.drawLevels(); this.drawRsi(); this.draw.sync(); this.paintLegend(null);
     if (refit && bars.length) {
       const show = Math.min(220, Math.max(36, Math.round((this.el.lw.clientWidth - 70) / 6.5)));       // about one candle every 6.5 px, whatever the panel's width
       this.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - show) - 0.5, to: bars.length + 5 });
@@ -217,6 +221,7 @@ export class ChartPanel {
       let sum = 0; for (let i = this.bars.length - n; i < this.bars.length; i++) sum += this.bars[i].close;
       series.update({ time: bar.time, value: sum / n });
     }
+    if (this.rsiLine) { const r = rsiOf(this.bars.map((b) => b.close), 14), v = r[r.length - 1]; if (v != null) this.rsiLine.update({ time: bar.time, value: v }); }
     this.levelsSoon();
     if (!this.hovering) this.paintLegend(null);
     if (fresh) this.bus.emit('bars', { key: this.key, id: this.id, tf: this.tf });      // a candle has just finished
@@ -226,6 +231,23 @@ export class ChartPanel {
   drawAverages() {
     const on = this.ma && !this.compact;
     this.ma20.setData(on ? sma(this.bars, 20) : []); this.ma50.setData(on ? sma(this.bars, 50) : []);
+  }
+  /**
+   * RSI(14) in its own panel under the candles, on a fixed 0 to 100 scale with dashed lines at 70 and 30.
+   * Only on the big Native chart: the panel is added when it is switched on and taken away again when it is not.
+   */
+  drawRsi() {
+    const on = this.rsiOn && !this.compact && this.source() === 'native' && this.bars.length > 15;
+    if (!on) { if (this.rsiLine) { this.chart.removeSeries(this.rsiLine); this.rsiLine = null; } return; }
+    if (!this.rsiLine) {
+      this.rsiLine = this.chart.addSeries(LC.LineSeries, { color: RSI_INK, lineWidth: 2, title: 'RSI 14', priceLineVisible: false, crosshairMarkerVisible: false, priceFormat: { type: 'price', precision: 0, minMove: 1 }, autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) }, 1);
+      this.rsiLine.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } });
+      for (const level of [70, 30]) this.rsiLine.createPriceLine({ price: level, color: 'rgba(255,255,255,0.32)', lineWidth: 1, lineStyle: LC.LineStyle.Dashed, axisLabelVisible: true, title: '' });
+      const pane = this.chart.panes()[1];
+      if (pane) pane.setHeight(Math.max(64, Math.round(this.el.lw.clientHeight * 0.24)));
+    }
+    const r = rsiOf(this.bars.map((b) => b.close), 14);
+    this.rsiLine.setData(this.bars.map((b, i) => (r[i] == null ? null : { time: b.time, value: r[i] })).filter(Boolean));
   }
   /** The hour's high and low (solid) and the previous hour's (dotted). Blue marks highs, red marks lows. */
   drawLevels() {
@@ -294,9 +316,9 @@ export class ChartPanel {
   paintCtl() {
     const m = this.market.get(this.id), can = this.market.can(m), src = this.source(), e = this.el;
     for (const b of e.tfs.children) { b.classList.toggle('on', b.dataset.tf === this.tf); b.disabled = src === 'native' && !can.tfs.includes(b.dataset.tf); b.title = b.disabled ? 'This market has no ' + b.dataset.tf + ' candles here. TradingView has them.' : ''; }
-    e.ma.classList.toggle('on', this.ma); e.hl.classList.toggle('on', this.hl);
-    e.ma.setAttribute('aria-pressed', this.ma); e.hl.setAttribute('aria-pressed', this.hl);
-    e.ma.disabled = e.hl.disabled = src !== 'native';
+    e.ma.classList.toggle('on', this.ma); e.hl.classList.toggle('on', this.hl); e.rsi.classList.toggle('on', this.rsiOn);
+    e.ma.setAttribute('aria-pressed', this.ma); e.hl.setAttribute('aria-pressed', this.hl); e.rsi.setAttribute('aria-pressed', this.rsiOn);
+    e.ma.disabled = e.hl.disabled = e.rsi.disabled = src !== 'native';
     const pinned = store.get('pins', []).includes(this.id);
     e.pin.classList.toggle('on', pinned); e.pin.setAttribute('aria-pressed', pinned); e.pin.textContent = pinned ? 'Pinned' : 'Pin'; e.pin.title = pinned ? 'Take this market out of the Pinned group' : 'Keep this market at the top of the Markets panel';
     e.native.classList.toggle('on', src === 'native'); e.tv.classList.toggle('on', src === 'tv');
