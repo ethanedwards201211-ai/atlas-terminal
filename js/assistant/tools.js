@@ -2,7 +2,8 @@
    The assistant's hands: everything it can do to the terminal, as a list of
    tools. The built-in assistant and a connected AI model both act through
    this one list, so they can do exactly the same things and nothing else:
-   open charts, read the candles on screen, draw on the chart, set price
+   open charts, read the candles on screen, draw on the chart, mark liquidity,
+   breaks of structure, support, resistance and RSI, set price
    alerts, compare markets, check several timeframes, list what is moving,
    run the backtester and change what the screen shows. There is no tool
    here that places an order, because the terminal cannot.
@@ -13,6 +14,9 @@
      error  what went wrong, in plain words
      data   facts handed back to an AI model
 
+   The four structure marks (liquidity, breaks of structure, support and
+   resistance, RSI) live in marks.js and are added to the same list.
+
    To add a tool: add an object to the list in makeTools(). An AI model sees
    it straight away; teach the built-in assistant a phrase for it in local.js.
    ========================================================================== */
@@ -20,6 +24,7 @@ import { TAGS, TIMEFRAMES } from '../config.js';
 import { fmt } from '../util.js';
 import { Shapes, PENS } from '../ui/drawings.js';
 import { read, facts, iso, fib, dayStats, zigzag } from './read.js';
+import { markTools } from './marks.js';
 import { STRATEGIES } from '../backtest/engine.js';
 import { sessionsNow } from '../ui/side.js';
 import { THEMES, theme } from '../theme.js';
@@ -86,7 +91,7 @@ export function makeTools(env) {
   /** Drawing needs the terminal's own chart: switch to it if the market has one. Returns an error string, or '' with an optional note. */
   async function nativeFirst() {
     const p = panel(), m = market.get(p.id);
-    if (!market.can(m).candles) return { error: m.ticker + ' is a chart-only market: its chart is TradingView\u2019s own, so I can\u2019t draw on it.' };
+    if (!market.can(m).candles) return { error: m.ticker + ' is a chart-only market: its chart is TradingView\u2019s own, so I can\u2019t draw on it. The same request works on a market with its own candles: add \u201con gold\u201d or \u201con bitcoin\u201d to it.' };
     if (p.source() === 'native') return p.bars.length ? { note: '' } : { error: 'The candles have not loaded, so there is nothing to draw on yet.' };
     const wait = loaded(p); p.setSource('native'); await wait;
     return p.bars.length ? { note: ' Switched the chart to Native so the drawing shows.' } : { error: 'I switched the chart to Native to draw on it, but its candles did not load.' };
@@ -375,6 +380,7 @@ export function makeTools(env) {
         return ok('Marked ' + name + '\u2019s ' + drawn.join(', ') + ' (from ' + d.candles + ' candles).' + n.note, d);
       },
     },
+    ...markTools({ panel, look, nativeFirst, fail, add, already, price, round, stamp, offView, bus }),       // liquidity, breaks of structure, support and resistance, RSI: see marks.js
     {
       name: 'get_candles',
       description: 'Get more of the candles on screen than read_chart gives: up to 300 rows of time, open, high, low, close, volume, oldest first. Use it to find a particular move, pattern or time before marking it.',
@@ -582,14 +588,15 @@ export function makeTools(env) {
     },
     {
       name: 'set_overlay',
-      description: 'Show or hide the chart\u2019s own overlays: the 20 and 50 candle moving averages, and the lines marking the high and low of this hour and the hour before.',
-      parameters: { type: 'object', properties: { averages: { type: 'boolean' }, hour_lines: { type: 'boolean' } } },
-      async run({ averages, hour_lines } = {}) {
-        if (averages == null && hour_lines == null) return fail('Say what to show or hide: the averages or the hour lines.');
+      description: 'Show or hide the chart\u2019s own overlays: the 20 and 50 candle moving averages, the lines marking the high and low of this hour and the hour before, and the RSI(14) panel under the chart.',
+      parameters: { type: 'object', properties: { averages: { type: 'boolean' }, hour_lines: { type: 'boolean' }, rsi: { type: 'boolean', description: 'The RSI(14) panel under the chart, with its 70 and 30 lines.' } } },
+      async run({ averages, hour_lines, rsi } = {}) {
+        if (averages == null && hour_lines == null && rsi == null) return fail('Say what to show or hide: the averages, the hour lines or the RSI panel.');
         const p = panel();
         if (p.compact) return fail('The small charts in the Grid do not carry these. Open the market in the Trade view first.');
-        p.overlay({ ma: averages, hl: hour_lines });
-        return ok([averages == null ? '' : (averages ? 'Showing' : 'Hid') + ' the 20 and 50 candle averages.', hour_lines == null ? '' : (hour_lines ? 'Showing' : 'Hid') + ' the hour high and low lines.'].filter(Boolean).join(' '));
+        if (rsi && p.source() !== 'native') { const first = await nativeFirst(); if (first.error) return fail(first.error.replace('so I can\u2019t draw on it', 'so the RSI panel cannot show under it').replace('to draw on it', 'to show RSI')); }
+        p.overlay({ ma: averages, hl: hour_lines, rsi });
+        return ok([averages == null ? '' : (averages ? 'Showing' : 'Hid') + ' the 20 and 50 candle averages.', hour_lines == null ? '' : (hour_lines ? 'Showing' : 'Hid') + ' the hour high and low lines.', rsi == null ? '' : rsi ? 'Showing the RSI(14) panel under the chart, with lines at 70 and 30.' : 'Hid the RSI panel.'].filter(Boolean).join(' '));
       },
     },
     {
