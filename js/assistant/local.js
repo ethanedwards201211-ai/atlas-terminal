@@ -63,11 +63,14 @@ const tidy = (s) => String(s || '').replace(/^[\s"'\u201c\u2018:,\-]+|[\s"'\u201
 
 /* ---- plain-English meanings of the words the terminal uses ------------------------------ */
 export const GLOSSARY = [
-  { key: 'rsi', names: /\b(?:rsi|relative strength(?: index)?)\b/, text: 'RSI (relative strength index) is a 0 to 100 gauge of recent gains against recent losses, over 14 candles here. Above 70 means the last stretch was mostly gains, below 30 mostly losses, and around 50 is even. It describes what has just happened, not what comes next.' },
+  { key: 'divergence', names: /\b(?:rsi )?divergences?\b/, text: 'A divergence is the price and RSI disagreeing: the price makes a higher high while RSI makes a lower one, or a lower low while RSI makes a higher one. It means the latest push had less behind it than the one before. \u201cMark RSI\u201d draws the latest one when the chart has one. Plenty of divergences come to nothing.' },
+  { key: 'rsi', names: /\b(?:rsi|relative strength(?: index)?|overbought|oversold)\b/, text: 'RSI (relative strength index) is a 0 to 100 gauge of recent gains against recent losses, over 14 candles here. Above 70 means the last stretch was mostly gains, below 30 mostly losses, and around 50 is even. It describes what has just happened, not what comes next.' },
   { key: 'atr', names: /\b(?:atr|average true range|typical candle)\b/, text: 'ATR (average true range) is the size of a typical candle lately, wicks included, averaged over 14 candles. It tells you how much this market normally moves in one candle of the timeframe you are on.' },
   { key: 'average', names: /\b(?:moving averages?|ma ?20|ma ?50|sma|ema|averages?)\b/, text: 'A moving average is the average closing price of the last so-many candles, redrawn every candle, so it smooths the wiggles into a line. The chart shows two: the last 20 candles (brighter) and the last 50 (fainter). Price above both means recent closes have been higher than earlier ones.' },
   { key: 'trendline', names: /\btrend ?lines?\b/, text: 'A trend line is a straight line drawn through a run of higher lows (in a rise) or lower highs (in a fall). It shows the slope the price has been keeping to. \u201cDraw the trend\u201d adds one when the chart has a clean one.' },
   { key: 'fib', names: /\b(?:fib(?:onacci|s)?(?: (?:levels?|retracements?))?|retracements?)\b/, text: 'Fibonacci levels split a move, from its low to its high, at set fractions: 23.6%, 38.2%, 50%, 61.8% and 78.6%. Traders watch them as places a pullback might pause. \u201cDraw fib\u201d puts them on the chart\u2019s range. They are a convention, not a law.' },
+  { key: 'liquidity', names: /\b(?:(?:buy|sell)[- ]side liquidity|liquidity(?: (?:pools?|sweeps?|grabs?|levels?))?|bsl|ssl|stop hunts?|sweeps?|equal (?:highs|lows))\b/, text: 'In chart trading, liquidity means the places where a lot of orders are likely to be waiting: just above earlier highs and just below earlier lows, where traders tend to leave their stops. Equal highs or equal lows gather more of them. A sweep is a wick that pokes through such a level and closes back. \u201cMark liquidity\u201d draws the highs and lows this chart has not traded back through. It is worked out from the candles: the terminal cannot see real orders.' },
+  { key: 'structure', names: /\b(?:breaks? of (?:market )?structure|bos|cho ?ch|change of character|market structure|structure)\b/, text: 'Market structure is the run of swing highs and swing lows. A break of structure (BOS) is a candle closing beyond the latest swing high or low, the same way as the break before it. A change of character (CHoCH) is the first such close the other way. \u201cMark break of structure\u201d draws the latest ones. They record what the price has done, not what it does next.' },
   { key: 'levels', names: /\b(?:support(?: and resistance)?|resistance|s\/r|levels?)\b/, text: 'Support and resistance are prices where the market has turned around before. Support sits below the price, where falls have stopped; resistance sits above, where rises have stopped. \u201cMark the levels\u201d draws the ones this chart has turned at most. They are a record of the past, not a promise.' },
   { key: 'candle', names: /\b(?:candles?(?:sticks?)?|wicks?|bod(?:y|ies))\b/, text: 'Each candle is one slice of time (15 minutes on a 15m chart). The thick body runs from the price it opened at to the price it closed at: green when it closed higher, red when lower. The thin wicks reach to the highest and lowest prices touched in that slice.' },
   { key: 'timeframe', names: /\btime ?frames?\b/, text: 'The timeframe is how much time each candle covers: 1m, 5m, 15m, 1h, 4h, a day or a week. Short ones show detail and noise; long ones show the bigger picture. \u201cCheck all timeframes\u201d reads several at once.' },
@@ -91,6 +94,25 @@ export function glossary(phrase) {
     if (m && !t.replace(m[0], ' ').replace(/\b(?:an?|the|tags?|labels?|lines?|levels?|index|indicators?|on|in|of|for|this|chart|here|trading|markets?|prices?|and|is|are)\b/g, ' ').trim()) return g;
   }
   return null;
+}
+
+/* ---- the structure marks: liquidity, break of structure, support, resistance, RSI ------- */
+// Spelling is forgiving on purpose: "liqudity", "brake off structure" and "restance" are understood.
+const MARK_KINDS = [
+  ['liquidity', /\bliq\w*d\w*t\w*\b|\b(?:bsl|ssl)\b|\bstop hunts?\b|\b(?:equal|eq) (?:highs?|lows?)\b|\bsweeps?\b/],
+  ['structure', /\b(?:br(?:ea|a|ia)ke?s?|broken?)\s+(?:(?:of+|in|the)\s+)?(?:market\s+)?struct\w*\b|\bbos\b|\bcho ?ch\b|\bchange of character\b|\b(?:market\s+)?structure\b/],
+  ['rsi', /\brsi\b|\brelative strength(?: index)?\b|\bdivergences?\b|\boverbought\b|\boversold\b/],
+  ['resistance', /\bres\w*s?t\w*nce\b/],
+  ['support', /\bsup+orts?\b/],
+];
+const MARK_FILLER = /\b(?:can you|could you|please|draw|mark|plot|add|put|place|show|highlight|find|give|label|annotate|display|turn on|switch on|open|bring (?:back|up)|enable|load|the|a|an|all|any|some|me|my|on|in|of|for|at|to|this|that|it|its|charts?|graph|and|also|plus|with|both|then|out|up|where|is|are|latest|recent|last|nearest|key|major|main|now|here|levels?|zones?|lines?|areas?|pools?|points?|marks?|indicators?|panels?|panes?|bands?|too|as well)\b/gi;
+const MARKS_NOTE = 'All of this is read from the candles and describes what the price has already done. The liquidity levels are where stops would sit: I can\u2019t see real orders. None of it is a forecast or advice.';
+/** The kinds of mark a request names, in the order it names them, and the words left over once they and the filler are set aside. */
+export function marks(text) {
+  let rest = String(text).toLowerCase(); const found = [];
+  for (const [kind, re] of MARK_KINDS) { const m = rest.match(re); if (m) found.push([m.index, kind]); }
+  for (const [, re] of MARK_KINDS) rest = rest.replace(new RegExp(re.source, 'g'), ' ');
+  return { kinds: found.sort((a, b) => a[0] - b[0]).map((x) => x[1]), rest: tidy(rest.replace(MARK_FILLER, ' ').replace(/[?!.,;:&+]+/g, ' ')) };
 }
 
 /** What one request means, as steps. resolve(text, strict) finds a market: strict means "only on a confident match". */
@@ -128,6 +150,10 @@ function one(raw, resolve) {
     const off = /\b(?:hide|remove|turn off|switch off|get rid of|take off|lose|no|without|off)\b/.test(lc), on = /\b(?:show|turn on|switch on|add|put|bring back|display|on|with)\b/.test(lc);
     if (off || on) return [{ do: 'overlay', averages: AVG.test(lc) ? !off : undefined, hour: HOUR.test(lc) ? !off : undefined }];
   }
+
+  // "hide rsi" takes the RSI panel away (before the clearing rule: the panel is not a drawing). Asking to remove its marks is left to that rule.
+  if (/\brsi\b/.test(lc) && marks(lc).kinds.length === 1 && !/\b(?:marks?|markings?|drawings?|arrows?|divergences?|back ?test\w*)\b/.test(lc)
+    && /\b(?:hide|remove|turn off|switch off|get rid of|take off|take away|lose|close|disable|no)\b.*\brsi\b|\brsi\b(?: (?:panel|pane|indicator|line|window))? off\b/.test(lc)) return [{ do: 'overlay', rsi: false }];
 
   // the look of the terminal
   if (/^(?:switch|change|swap|toggle|use|set|try|next)\b.*\b(?:theme|look|skin|style)\b|^(?:(?:next|other|change|switch) )?(?:theme|look)$|^(?:(?:switch|change|go) to )?(?:the )?(?:atlas|mission)(?: theme| look| mode)?$/.test(lc)) return [{ do: 'theme', name: (lc.match(/\b(atlas|mission)\b/) || [])[1] }];
@@ -200,6 +226,30 @@ function one(raw, resolve) {
 
   // patterns need a model that can judge the shape of the chart: the built-in helper says so instead of guessing
   if (/\b(patterns?|head (and|&|n) shoulders|double (top|bottom)|triple (top|bottom)|triangles?|wedges?|flags?|pennants?|channels?|cup and handle|abcd|harmonics?|elliott|waves?)\b/.test(head)) return [{ do: 'needs_model', what: 'patterns' }];
+
+  // structure marks: "mark liquidity", "break of structure", "mark resistance", "mark rsi", or several at once
+  const all = nums.length ? null : tidy(head).match(/^(?:(?:mark|draw|show|plot) (?:everything|it all|the lot|all of it)|full mark[- ]?up|smc|smart money(?: concepts?)?)\b(.*)$/);
+  if (all) {
+    const name = tidy(all[1].replace(MARK_FILLER, ' '));                         // "mark everything on bitcoin 1h" opens that first
+    if (!name || resolve(name, true)) return [...(name || tf ? [{ do: 'open', market: name, tf }] : []), { do: 'sr', side: 'both', brief: true }, { do: 'structure', brief: true }, { do: 'liquidity', brief: true }, { do: 'rsimarks', brief: true }, { do: 'fine', text: MARKS_NOTE }];
+  }
+  const mk = nums.length ? { kinds: [] } : marks(head);
+  if (mk.kinds.length && (!mk.rest || resolve(mk.rest, true))) {
+    const has = (k) => mk.kinds.includes(k), sr = has('resistance') || has('support');
+    const groups = [has('liquidity'), has('structure'), has('rsi'), sr].filter(Boolean).length;
+    const paneOn = /\b(?:show|add|put|display|turn on|switch on|open|bring (?:back|up)|enable|load|on)\b/.test(head), markish = /\b(?:mark|draw|plot|highlight|find|label|annotate|divergences?|overbought|oversold|bands?|marks?)\b/.test(head);
+    const before = mk.rest || tf ? [{ do: 'open', market: mk.rest, tf }] : [];
+    if (groups === 1 && has('rsi') && !markish) { if (paneOn) return [...before, { do: 'overlay', rsi: true }]; }      // "show rsi" is the panel; a bare "rsi" is still a question about the chart
+    else if (groups >= 2 || has('liquidity') || has('structure') || SHOWY.test(head)) {
+      const steps = []; let srDone = false;
+      for (const k of mk.kinds) {
+        if (k === 'resistance' || k === 'support') { if (!srDone) steps.push({ do: 'sr', side: has('resistance') && has('support') ? 'both' : k }); srDone = true; }
+        else steps.push({ do: k === 'rsi' ? 'rsimarks' : k });
+      }
+      if (steps.length >= 2) { for (const st of steps) st.brief = true; steps.push({ do: 'fine', text: MARKS_NOTE }); }      // one closing note, not one per mark
+      return [...before, ...steps];
+    }
+  }
 
   if (/\b(zone|band|box|shade|area)\b/.test(head) || (/\bbetween\b/.test(head) && SHOWY.test(head))) {
     if (nums.length < 2) return [{ do: 'say', text: 'A zone needs two prices. For example: zone 3600 to 3620' }];
@@ -284,32 +334,37 @@ export const HELP = [
   'Open charts: \u201copen gold 15m\u201d, \u201cshow tesla\u201d, \u201copen gold and bitcoin\u201d (side by side), \u201cgold on 15m, 1h, 4h and daily\u201d (the grid), \u201cdaily\u201d',
   'Draw: \u201cline at 3650 called target\u201d, \u201cmark the levels\u201d, \u201cdraw the trend\u201d, \u201czone 3600 to 3620\u201d, \u201cmark the high and low\u201d',
   'Mark: \u201cmark the swings\u201d, \u201cmark the highest point\u201d, \u201cmark the biggest candle\u201d, \u201cmark yesterday\u2019s high and low\u201d, \u201ctoday\u2019s open\u201d, \u201cdraw fib\u201d, \u201cmark the middle\u201d, \u201cvertical line at 14:00\u201d',
+  'Structure: \u201cmark liquidity\u201d, \u201cmark break of structure\u201d, \u201cmark resistance\u201d, \u201cmark support\u201d, \u201cmark rsi\u201d, or all at once: \u201cmark everything\u201d',
   'Write: \u201cwrite "watch this" at 3650\u201d, \u201cadd a note saying breakout\u201d',
   'Tidy: \u201cundo\u201d, \u201cclear drawings\u201d',
   'Prices: \u201cprice of silver\u201d',
   'Alerts: \u201calert me when gold goes above 3650\u201d, \u201cmy alerts\u201d, \u201cclear alerts\u201d',
   'Bigger picture: \u201ccheck all timeframes\u201d, \u201ccompare gold and bitcoin\u201d, \u201cwhat\u2019s moving\u201d, \u201cwhich markets are open\u201d',
   'Test and explain: \u201crun a backtest\u201d, \u201cbacktest rsi swing on bitcoin 1h\u201d, \u201cwhat is RSI\u201d',
-  'Screen: \u201chide the averages\u201d, \u201cshow the hour lines\u201d, \u201cswitch theme\u201d',
+  'Screen: \u201cshow rsi\u201d, \u201chide the averages\u201d, \u201cshow the hour lines\u201d, \u201cswitch theme\u201d',
 ];
 /** Everything it can do, as examples to tap. An item marked 1 is put in the message box instead of being run, because it needs your own numbers or removes something. */
 export const MENU = [
   { title: 'Read', items: [['read this chart'], ['check all timeframes'], ['what\u2019s moving'], ['compare gold and bitcoin'], ['price of silver'], ['which markets are open']] },
   { title: 'Open', items: [['open gold 15m'], ['open gold and bitcoin'], ['gold on 15m, 1h, 4h and daily'], ['daily']] },
   { title: 'Draw', items: [['mark the levels'], ['draw the trend'], ['mark the swings'], ['draw fib'], ['mark yesterday\u2019s high and low'], ['mark the highest point'], ['line at 3650 called target', 1], ['zone 3600 to 3620', 1], ['write "watch this" at 3650', 1], ['vertical line at 14:00', 1]] },
+  { title: 'Structure', items: [['mark liquidity'], ['mark break of structure'], ['mark resistance'], ['mark support'], ['mark rsi'], ['mark everything']] },
   { title: 'Alerts', items: [['alert me when gold goes above 3650', 1], ['my alerts'], ['clear alerts', 1]] },
   { title: 'Test', items: [['run a backtest'], ['backtest rsi swing on bitcoin 1h']] },
-  { title: 'Explain', items: [['what is RSI'], ['what is a trend line'], ['what does DELAYED mean'], ['what is a backtest']] },
-  { title: 'Screen', items: [['hide the averages'], ['show the averages'], ['switch theme'], ['undo'], ['clear drawings', 1]] },
+  { title: 'Explain', items: [['what is RSI'], ['what is liquidity'], ['what is a break of structure'], ['what is a trend line'], ['what does DELAYED mean'], ['what is a backtest']] },
+  { title: 'Screen', items: [['show rsi'], ['hide rsi'], ['hide the averages'], ['show the averages'], ['switch theme'], ['undo'], ['clear drawings', 1]] },
 ];
 const part = (r) => (r.ok ? [r.did && { kind: 'did', text: r.did }, r.say && { kind: 'text', text: r.say }, r.lines && r.lines.length && { kind: 'list', items: r.lines }, r.note && { kind: 'fine', text: r.note }] : [{ kind: 'error', text: r.error }]).filter(Boolean);
+
+/** A mark's reply. In a request for several marks the closing note is given once at the end, so each one leaves its own out. */
+const marked = (r, s) => (s.brief ? part(r).filter((x) => x.kind !== 'fine') : part(r));
 
 async function act(s, tools) {
   switch (s.do) {
     case 'advice': return [{ kind: 'text', text: 'I don\u2019t make buy or sell calls, and I don\u2019t predict prices: nobody can do that reliably, and I\u2019m a chart reader, not an adviser. What I can do is tell you what this chart has done so far (direction, momentum, the levels it has turned at), so the decision stays yours. Say \u201cread this chart\u201d.' }];
     case 'help': return [{ kind: 'text', text: 'Here is what I can do. Tap one to try it. The outlined ones go into the message box first, so you can change the market or the price.' }, { kind: 'menu', groups: MENU },
       { kind: 'fine', text: 'Chain requests with \u201cand\u201d: \u201copen bitcoin 15m and mark the levels\u201d. I read and draw: I can\u2019t place trades, and nothing I say is advice.' }];
-    case 'hello': return [{ kind: 'text', text: 'Hello. I can read the chart, open markets, draw on it, set price alerts, check several timeframes, compare markets and run a backtest. Type help to see it all.' }];
+    case 'hello': return [{ kind: 'text', text: 'Hello. I can read the chart, open markets, draw on it, mark liquidity, structure, support, resistance and RSI, set price alerts, check several timeframes, compare markets and run a backtest. Type help to see it all.' }];
     case 'explain': {
       const g = GLOSSARY.find((x) => x.key === s.term), out = [{ kind: 'text', text: g.text }], v = tools.look();
       if (!v.error && v.r.ok) {                                    // where the chart on screen has a number for it, say it
@@ -329,7 +384,12 @@ async function act(s, tools) {
     case 'compare': return part(await tools.run('compare_markets', { markets: s.markets }));
     case 'backtest': return part(await tools.run('run_backtest', { rules: s.rules, market: s.market || undefined, timeframe: s.tf || undefined }));
     case 'sessions': return part(await tools.run('get_sessions'));
-    case 'overlay': return part(await tools.run('set_overlay', { averages: s.averages, hour_lines: s.hour }));
+    case 'overlay': return part(await tools.run('set_overlay', { averages: s.averages, hour_lines: s.hour, rsi: s.rsi }));
+    case 'liquidity': return marked(await tools.run('mark_liquidity'), s);
+    case 'structure': return marked(await tools.run('mark_structure'), s);
+    case 'sr': return marked(await tools.run('mark_support_resistance', { side: s.side }), s);
+    case 'rsimarks': return marked(await tools.run('mark_rsi'), s);
+    case 'fine': return [{ kind: 'fine', text: s.text }];
     case 'theme': return part(await tools.run('set_theme', { name: s.name }));
     case 'thanks': return [{ kind: 'text', text: 'Any time.' }];
     case 'say': return [{ kind: 'text', text: s.text }];
