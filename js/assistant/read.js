@@ -125,10 +125,10 @@ export function read(bars) {
   // prices it has turned at before
   const piv = pivots(bars, n >= 200 ? 4 : 3), tol = 0.5 * atrNow;
   const groups = cluster([...piv.highs.map((p) => ({ ...p, kind: 'highs' })), ...piv.lows.map((p) => ({ ...p, kind: 'lows' }))], tol);
-  const pickSide = (side) => {
+  const pickSide = (side, want = 2) => {
     const near = groups.filter((g) => (side > 0 ? g.price > last + 0.15 * atrNow : g.price < last - 0.15 * atrNow)).sort((a, b) => Math.abs(a.price - last) - Math.abs(b.price - last));
-    const strong = near.filter((g) => g.touches >= 2).slice(0, 2);
-    for (const g of near) { if (strong.length >= 2) break; if (!strong.includes(g)) strong.push(g); }
+    const strong = near.filter((g) => g.touches >= 2).slice(0, want);
+    for (const g of near) { if (strong.length >= want) break; if (!strong.includes(g)) strong.push(g); }
     return strong.sort((a, b) => Math.abs(a.price - last) - Math.abs(b.price - last));
   };
 
@@ -146,11 +146,101 @@ export function read(bars) {
     momentum: { rsi: rsiSeries(closes, 14)[n - 1] },
     movement: { atr: atrNow, atrPct: last ? atrNow / last * 100 : 0, busy, state: busy < 0.75 ? 'quiet' : busy > 1.35 ? 'busy' : 'normal' },
     range: { high: hi.high, highTime: hi.time, low: lo.low, lowTime: lo.time, position: height > 0 ? (last - lo.low) / height * 100 : 50 },
-    levels: { above: pickSide(1), below: pickSide(-1) },
+    levels: { above: pickSide(1), below: pickSide(-1), resistance: pickSide(1, 3), support: pickSide(-1, 3) },       // resistance and support: up to three a side, nearest first
     line: trendline(bars, piv, direction, 0.25 * atrNow),
     swings: { highs: piv.highs.slice(-6), lows: piv.lows.slice(-6) },            // the latest turning points, oldest first
     volume,
   };
+}
+
+/* ---- structure, liquidity and RSI marks ----------------------------------------- */
+/**
+ * Breaks of structure. Walks the candles in order, keeping the latest swing high and the latest swing low
+ * (a swing counts once the k candles after it have closed). A candle that closes above the latest swing high
+ * is a break up; one that closes below the latest swing low is a break down. A wick through is not a break.
+ * A break in the same direction as the one before it is a 'bos' (break of structure); the first break the
+ * other way is a 'choch' (change of character).
+ * Returns { events: [{ kind, dir, price, pivotTime, pivotIndex, time, index }] oldest first, trend: 'up' | 'down' | null,
+ *           high, low } where high and low are the latest swings not yet closed through (or null).
+ */
+export function structure(bars, k = 3) {
+  const piv = pivots(bars, k), events = [];
+  let hi = null, lo = null, trend = null, h = 0, l = 0;
+  const hit = (dir, p, j) => { events.push({ kind: trend && trend !== dir ? 'choch' : 'bos', dir, price: p.price, pivotTime: p.time, pivotIndex: p.i, time: bars[j].time, index: j }); trend = dir; };
+  for (let j = 0; j < bars.length; j++) {
+    while (h < piv.highs.length && piv.highs[h].i + k <= j) hi = piv.highs[h++];
+    while (l < piv.lows.length && piv.lows[l].i + k <= j) lo = piv.lows[l++];
+    if (hi && bars[j].close > hi.price) { hit('up', hi, j); hi = null; }
+    if (lo && bars[j].close < lo.price) { hit('down', lo, j); lo = null; }
+  }
+  return { events, trend, high: hi, low: lo };
+}
+
+/**
+ * "Liquidity" as chart traders use the word: swing highs above the price and swing lows below it that no later
+ * candle has traded through, which is where stop orders tend to collect. Highs (or lows) within `tol` of each
+ * other are counted together as equal highs (or lows). This is read from candles alone: no real orders are seen.
+ * Returns { above, below } as [{ price, touches, firstTime, lastTime }], nearest the last price first, and
+ * sweeps: [{ side: 'high' | 'low', price, pivotTime, time, index }] oldest first, for each swing whose first candle
+ * through it closed back on the near side (a wick through, not a close through).
+ */
+export function liquidity(bars, k = 3, tol = 0) {
+  const n = bars.length, out = { above: [], below: [], sweeps: [] };
+  if (!n) return out;
+  const piv = pivots(bars, k), last = bars[n - 1].close, open = { high: [], low: [] };
+  for (const [side, pts] of [['high', piv.highs], ['low', piv.lows]]) for (const p of pts) {
+    const up = side === 'high';
+    let j = p.i + 1;
+    while (j < n && (up ? bars[j].high <= p.price : bars[j].low >= p.price)) j++;
+    if (j === n) open[side].push(p);
+    else if (up ? bars[j].close < p.price : bars[j].close > p.price) out.sweeps.push({ side, price: p.price, pivotTime: p.time, time: bars[j].time, index: j });
+  }
+  const pools = (pts, up) => {
+    const sorted = [...pts].sort((a, b) => a.price - b.price), groups = [];
+    for (const p of sorted) {
+      const g = groups[groups.length - 1];
+      if (g && p.price - g.top <= tol) { g.top = p.price; g.touches++; g.firstTime = Math.min(g.firstTime, p.time); g.lastTime = Math.max(g.lastTime, p.time); }
+      else groups.push({ bottom: p.price, top: p.price, touches: 1, firstTime: p.time, lastTime: p.time });
+    }
+    // stops sit beyond the outermost of a group: its highest high, or its lowest low
+    return groups.map((g) => ({ price: up ? g.top : g.bottom, touches: g.touches, firstTime: g.firstTime, lastTime: g.lastTime }));
+  };
+  out.above = pools(open.high, true).filter((x) => x.price > last).sort((a, b) => a.price - b.price);
+  out.below = pools(open.low, false).filter((x) => x.price < last).sort((a, b) => b.price - a.price);
+  out.sweeps.sort((a, b) => a.index - b.index);
+  return out;
+}
+
+/**
+ * What RSI has done on this chart. bands: each stretch it spent at 70 or above ('top') or at 30 or below ('bottom'),
+ * with the candle where it was most extreme. divergences: the latest pair of swing highs where the price made a
+ * higher high on a lower RSI ('highs'), and the latest pair of swing lows where it made a lower low on a higher RSI ('lows').
+ * Returns { now, bands: [{ kind, fromIndex, toIndex, fromTime, toTime, index, time, rsi, open }] oldest first,
+ *           divergences: [{ kind, a: { index, time, price, rsi }, b: {...} }] }. open: the stretch is still running.
+ */
+export function rsiMarks(bars, n = 14, k = 3) {
+  const r = rsiSeries(bars.map((b) => b.close), n), len = bars.length, runs = [];
+  let run = null;
+  for (let i = 0; i < len; i++) {
+    const kind = r[i] == null ? null : r[i] >= 70 ? 'top' : r[i] <= 30 ? 'bottom' : null;
+    if (run && run.kind !== kind) { runs.push(run); run = null; }
+    if (!kind) continue;
+    if (!run) run = { kind, from: i, to: i, peak: i };
+    run.to = i;
+    if (kind === 'top' ? r[i] > r[run.peak] : r[i] < r[run.peak]) run.peak = i;
+  }
+  if (run) runs.push(run);
+  const bands = runs.map((x) => ({ kind: x.kind, fromIndex: x.from, toIndex: x.to, fromTime: bars[x.from].time, toTime: bars[x.to].time, index: x.peak, time: bars[x.peak].time, rsi: r[x.peak], open: x.to === len - 1 }));
+
+  const piv = pivots(bars, k), divergences = [], at = (p) => ({ index: p.i, time: p.time, price: p.price, rsi: r[p.i] });
+  for (const [kind, pts] of [['highs', piv.highs], ['lows', piv.lows]]) {
+    for (let j = pts.length - 1; j >= Math.max(1, pts.length - 3); j--) {                 // the three latest pairs, newest first
+      const a = pts[j - 1], b = pts[j], ra = r[a.i], rb = r[b.i];
+      if (ra == null || rb == null) continue;
+      if (kind === 'highs' ? b.price > a.price && rb < ra - 3 && ra >= 55 : b.price < a.price && rb > ra + 3 && ra <= 45) { divergences.push({ kind, a: at(a), b: at(b) }); break; }
+    }
+  }
+  return { now: len ? r[len - 1] : null, bands, divergences };
 }
 
 /* ---- sentences -------------------------------------------------------------- */

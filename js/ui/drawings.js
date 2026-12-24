@@ -67,7 +67,7 @@ export class DrawLayer {
     panel.bus.on('draw', (id) => { if (id === panel.id) this.sync(); });
     // Option-click (Alt-click) on the chart drops a level at that price
     panel.chart.subscribeClick((e) => {
-      if (!e.point || !e.sourceEvent || !e.sourceEvent.altKey || panel.source() !== 'native') return;
+      if (!e.point || !e.sourceEvent || !e.sourceEvent.altKey || panel.source() !== 'native' || e.paneIndex) return;       // a click in the RSI panel is not a price
       const price = panel.candles.coordinateToPrice(e.point.y);
       if (price != null && isFinite(price)) Shapes.add(panel.id, { kind: 'level', price: +(+price).toFixed(panel.dp == null ? 2 : panel.dp), text: '', by: 'you' }, panel.bus);
     });
@@ -79,7 +79,9 @@ export class DrawLayer {
     for (const l of this.lines) p.candles.removePriceLine(l);
     this.lines = [];
     this.shapes = p.source() === 'native' && p.bars.length ? Shapes.list(p.id) : [];
-    for (const s of this.shapes) if (s.kind === 'level') this.lines.push(p.candles.createPriceLine({ price: s.price, color: ink(s), lineWidth: 1, lineStyle: LC.LineStyle.Dashed, axisLabelVisible: true, title: s.text || '', axisLabelColor: ink(s), axisLabelTextColor: '#000' }));
+    // on a narrow chart (a phone, a Grid tile) a level's label keeps only its first words, so the labels do not cover the candles: "resistance (turned 3\u00d7)" becomes "resistance"
+    const narrow = p.compact || (p.el.lw.clientWidth && p.el.lw.clientWidth < 520), title = (t) => (narrow ? String(t).split(/\s*[,(]/)[0].slice(0, 14) : t);
+    for (const s of this.shapes) if (s.kind === 'level') this.lines.push(p.candles.createPriceLine({ price: s.price, color: ink(s), lineWidth: 1, lineStyle: LC.LineStyle.Dashed, axisLabelVisible: true, title: title(s.text || ''), axisLabelColor: ink(s), axisLabelTextColor: '#000' }));
     if (this.request) this.request();
   }
 
