@@ -14,7 +14,7 @@ import { h, store, WEB } from '../util.js';
 import { respond } from '../assistant/local.js';
 import { status, converse } from '../assistant/model.js';
 
-const CHIPS = ['Read this chart', 'Mark the levels', 'Draw the trend', 'Undo', 'Clear drawings'];
+const CHIPS = [['What can I do?', 'What can I do?'], ['Read chart', 'Read this chart'], ['Levels', 'Mark the levels'], ['Trend', 'Draw the trend'], ['Timeframes', 'Check all timeframes'], ['Undo', 'Undo'], ['Clear', 'Clear drawings']];      // [what the button says, what it sends]
 const BUILTIN = { provider: 'builtin', label: 'Built-in (no AI model)' };
 
 /** **bold** and `code` in a model's reply, built as real elements so nothing it writes is ever run as HTML. */
@@ -62,7 +62,7 @@ export class Assistant {
     this.root.replaceChildren(
       h('header', { class: 'p-head' }, h('h2', {}, 'Assistant'), e.sub, e.brainBtn, h('button', { type: 'button', class: 'x', 'aria-label': 'Close the assistant', title: 'Close the assistant', onclick: () => this.env.close() }, '\u00d7')),
       e.brain, e.log,
-      h('div', { class: 'ai-chips', role: 'group', 'aria-label': 'Quick requests' }, CHIPS.map((c) => h('button', { type: 'button', onclick: () => this.submit(c) }, c))),
+      h('div', { class: 'ai-chips', role: 'group', 'aria-label': 'Quick requests' }, CHIPS.map(([label, say]) => h('button', { type: 'button', title: say, onclick: () => this.submit(say) }, label))),
       h('form', { class: 'ai-form', onsubmit: (ev) => { ev.preventDefault(); this.submit(); } }, e.input, e.send),
       h('p', { class: 'ai-foot' }, 'It reads and draws. It cannot place trades, and nothing it says is advice.'));
   }
@@ -72,6 +72,8 @@ export class Assistant {
   scroll() { this.el.log.scrollTop = this.el.log.scrollHeight; }
   fit() { const t = this.el.input; t.style.height = 'auto'; t.style.height = Math.min(96, t.scrollHeight + 2) + 'px'; }
   focus() { this.el.input.focus(); }
+  /** Put an example in the message box for the user to change and send. */
+  prefill(text) { const t = this.el.input; t.value = text; this.fit(); t.focus(); t.setSelectionRange(text.length, text.length); t.scrollIntoView({ block: 'nearest' }); }
   /** The parts of a reply (see local.js) as elements. */
   render(parts) {
     if (WEB) parts = parts.filter((p) => p.kind !== 'button').map((p) => (p.web ? { ...p, text: p.web } : p));       // no AI model to offer in the web edition
@@ -81,12 +83,15 @@ export class Assistant {
         const claude = this.options.some((o) => o.where === 'plan');
         return h('p', {}, h('button', { type: 'button', class: 'btn' + (claude ? ' on' : ''), onclick: () => (claude ? this.useClaude(p.again) : (this.toggleBrain(true), this.el.brain.scrollIntoView({ block: 'nearest' }))) }, claude ? 'Ask Claude instead' : p.label));
       }
+      if (p.kind === 'fine') return h('p', { class: 'fine' }, p.text);
+      if (p.kind === 'menu') return h('div', { class: 'ai-menu' }, p.groups.map((g) => [h('h4', {}, g.title), h('div', { class: 'ai-menu-row' },      // examples to tap: most run straight away, the outlined ones go into the box to be changed first
+        g.items.map(([say, fill]) => h('button', { type: 'button', class: fill ? 'fill' : null, title: fill ? 'Puts this in the message box, so you can change it first' : 'Runs this now', onclick: () => (fill ? this.prefill(say) : this.submit(say)) }, say)))]));
       if (p.kind === 'read') return h('dl', { class: 'ai-read' }, p.lines.map((l) => [l.label ? h('dt', {}, l.label) : null, h('dd', { class: l.label ? null : 'fine' }, l.text)]));
       return h('p', { class: p.kind === 'did' ? 'ai-did' : p.kind === 'error' ? 'ai-err' : null }, p.text);
     });
   }
   greet() {
-    this.add('bot', [h('p', {}, 'I can read the chart on screen, open markets, and draw and write on the chart.'), h('p', { class: 'fine' }, 'Try a button below, or type something like: open bitcoin 15m and mark the levels')]);
+    this.add('bot', [h('p', {}, 'I can read the chart on screen, open markets, draw and write on the chart, set price alerts, check several timeframes, compare markets and run a backtest.'), h('p', { class: 'fine' }, 'Tap \u201cWhat can I do?\u201d below for the full list, or type something like: open bitcoin 15m and mark the levels')]);
   }
 
   /** Send a message: typed, or passed in by a quick-request button. */

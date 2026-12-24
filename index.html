@@ -19,7 +19,7 @@
 <title>ATLAS//TERMINAL</title>
 <!-- Pick the saved theme before anything is drawn, so the page never flashes the wrong one. "mission" is the default. -->
 <script>try { document.documentElement.dataset.theme = JSON.parse(localStorage.getItem('atlas.theme')) || 'mission'; } catch (e) { document.documentElement.dataset.theme = 'mission'; }</script>
-<link rel="stylesheet" href="css/terminal.css?v=0b360a4200">
+<link rel="stylesheet" href="css/terminal.css?v=a2a965e193">
 </head>
 <body>
 
@@ -120,6 +120,7 @@
 
   <h3>The assistant</h3>
   <p>The panel on the right. Ask it to read the chart (<code>read this chart</code>), open markets (<code>open bitcoin 15m</code>, <code>open gold and silver</code>), or draw and write on the chart (<code>line at 3650 called target</code>, <code>mark the levels</code>, <code>draw the trend</code>, <code>zone 3600 to 3620</code>, <code>write "watch this" at 3650</code>). <code>undo</code> takes the last drawing off; <code>clear drawings</code> takes them all off. You can also hold Option and click the chart to drop a level.</p>
+  <p>It does more than draw: price alerts (<code>alert me when gold goes above 3650</code>, <code>my alerts</code>), one market read across timeframes (<code>check all timeframes</code>), markets side by side (<code>compare gold and bitcoin</code>), the day&rsquo;s biggest movers (<code>what&rsquo;s moving</code>), which sessions are open, a backtest reported in words (<code>run a backtest</code>, <code>backtest rsi swing on bitcoin 1h</code>), and plain-English meanings (<code>what is RSI</code>). <code>help</code> in the panel shows everything as examples you can tap.</p>
   <p>Drawings belong to a market and stay put when you change timeframe or reload. They show on the Native chart, not on TradingView&rsquo;s.</p>
   <p>Out of the box it is a built-in assistant, not an AI model: it follows a set of requests and reads candles with fixed maths, and nothing you type leaves this device. It only reads and draws: it cannot place trades, it does not predict prices, and what it says is a description of the chart, not advice.</p>
 

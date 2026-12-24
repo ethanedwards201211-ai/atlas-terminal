@@ -89,6 +89,7 @@ function resolve(text, strict) {
   return tick === t || name === t || (m.aliases || []).includes(t) || (t.length >= 3 && (name.startsWith(t) || tick.startsWith(t))) ? m : null;
 }
 const toolkit = makeTools({ market, bus, active, pick, cells: () => grid().charts(), arrange: (tiles) => grid().arrange(tiles),
+  alerts, backtest, theme: (name) => look(name), tab: (name) => tab(name, true),
   workspace: (name) => { workspace(name); showAssistant(true); } });          // when the assistant changes workspace, it comes along
 const assistant = new Assistant($('#ai'), { toolkit, resolve, close: () => showAssistant(false) });
 /** Open or close the assistant in the current workspace. Each workspace remembers its own choice. */
