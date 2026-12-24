@@ -737,6 +737,12 @@ button.feeds:hover { background: var(--raise); }
 .ai-err { color: var(--warn); }
 .ai-wait { color: var(--dim); animation: ai-wait 1.4s ease-in-out infinite; }
 @keyframes ai-wait { 50% { opacity: 0.35; } }
+.ai-menu h4 { margin: 10px 0 5px; font: 500 10px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+.ai-menu h4:first-child { margin-top: 0; }
+.ai-menu-row { display: flex; flex-wrap: wrap; gap: 5px; }
+.ai-menu-row button { padding: 4px 8px; font: 400 12px/1.3 var(--ui); text-align: left; color: var(--ink); background: var(--raise); border: 1px solid transparent; border-radius: 3px; }
+.ai-menu-row button.fill { background: none; border-color: var(--line); color: var(--dim); }
+.ai-menu-row button:hover { color: var(--ink); border-color: var(--dim); }
 .ai-chips { flex: none; display: flex; flex-wrap: wrap; gap: 5px; padding: 8px 10px 0; border-top: 1px solid var(--line); }
 .ai-chips button { padding: 3px 8px; font: 500 11px var(--ui); color: var(--dim); border: 1px solid var(--line); border-radius: 3px; }
 .ai-chips button:hover { color: var(--ink); border-color: var(--dim); }
