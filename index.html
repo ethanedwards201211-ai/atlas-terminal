@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="atlas-mode" content="web">
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="A live market dashboard: crypto, gold and currencies, with charts on several timeframes. For watching only: no trading, not advice.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-QJzHPKNbMf/mI85o1rCyFdX2wzNjtxnmsRfHAPHh11c=' https://cdn.jsdelivr.net https://s3.tradingview.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' https://cdn.jsdelivr.net; connect-src 'self' https://api.kraken.com wss://ws.kraken.com https://xaus.com; frame-src https://www.tradingview-widget.com https://s.tradingview.com https://www.tradingview.com; base-uri 'self'; form-action 'none'; object-src 'none'">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ATLAS//TERMINAL">
+<meta property="og:description" content="A live market dashboard: crypto, gold and currencies, with charts on several timeframes. For watching only: no trading, not advice.">
+<meta property="og:url" content="https://ethanedwards201211-ai.github.io/atlas-terminal/">
+<meta property="og:image" content="https://ethanedwards201211-ai.github.io/atlas-terminal/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<title>ATLAS//TERMINAL</title>
+<!-- Pick the saved theme before anything is drawn, so the page never flashes the wrong one. "mission" is the default. -->
+<script>try { document.documentElement.dataset.theme = JSON.parse(localStorage.getItem('atlas.theme')) || 'mission'; } catch (e) { document.documentElement.dataset.theme = 'mission'; }</script>
+<link rel="stylesheet" href="css/terminal.css">
+</head>
+<body>
+
+
+<header class="top">
+  <div class="brand" aria-label="ATLAS Terminal">ATLAS<span>//</span><em>TERMINAL</em></div>
+
+  <div class="cmd">
+    <span class="prompt" aria-hidden="true">&gt;</span>
+    <input id="cmd" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"
+      placeholder="Type a market or a command: gold, btc 15m, aapl, grid, help"
+      role="combobox" aria-expanded="false" aria-controls="cmd-list" aria-autocomplete="list" aria-label="Command line">
+    <kbd title="Press / anywhere to jump to the command line">/</kbd>
+    <div id="cmd-list" role="listbox" aria-label="Suggestions" hidden></div>
+    <p id="cmd-msg" role="status" hidden></p>
+  </div>
+
+  <div class="top-right">
+    <div class="seg" id="ws" role="group" aria-label="Workspace">
+      <button type="button" data-ws="trade" title="One big chart with order book, headlines and tools">Trade</button>
+      <button type="button" data-ws="grid" title="Two, four or six tiles side by side: charts or other widgets, yours to arrange">Grid</button>
+      <button type="button" data-ws="test" title="Test a set of trading rules on the candles on the chart">Backtest</button>
+    </div>
+    <div id="next" class="next" title="Countdown to the next session opening or closing. Standard hours: bank holidays and early closes are not modelled." hidden><span id="next-what"></span><span id="next-t" class="num"></span></div>
+    <button type="button" id="feeds" class="feeds" aria-label="Data feeds. Open the feed status report." title="Feed status report"></button>
+    <div class="clock"><span id="clock" class="num"></span><span id="clock-utc" class="num"></span></div>
+    <button type="button" id="ai-btn" class="btn" aria-pressed="false" title="Show or hide the assistant: it reads the chart, opens markets and draws on the chart">Assistant</button>
+    <button type="button" id="theme-btn" class="btn" title="Switch between the Mission and Atlas looks">Theme</button>
+    <button type="button" id="help-btn" class="btn">Help</button>
+  </div>
+</header>
+
+<div id="tape" class="tape" aria-label="Ticker tape"></div>
+
+<main id="desk" class="desk" data-ws="trade">
+  <div class="left">
+    <section class="panel board" aria-labelledby="board-h">
+      <header class="p-head"><h2 id="board-h">Markets</h2><span class="p-sub">pick a row to chart it</span></header>
+      <div id="board"></div>
+    </section>
+    <section id="sessions" class="panel sessions" aria-label="Sessions"></section>
+  </div>
+
+  <section id="chart" class="panel" aria-label="Chart"></section>
+
+  <div id="grid" class="grid" aria-label="Grid of tiles"></div>
+
+  <section id="bt" class="panel bt" aria-label="Backtest settings and results"></section>
+  <section id="bt-curve" class="panel bt-curve" aria-label="Stake over time"></section>
+
+  <section id="depth" class="panel depth" aria-label="Key figures, order book and trades"></section>
+  <section id="news" class="panel news-panel" aria-label="Headlines"></section>
+
+  <section class="panel tools" aria-label="Tools">
+    <header class="p-head">
+      <div class="tabs" role="tablist" aria-label="Tools" id="tabs">
+        <button type="button" role="tab" id="tab-movers" aria-controls="pane-movers" data-tab="movers">Movers</button>
+        <button type="button" role="tab" id="tab-fx" aria-controls="pane-fx" data-tab="fx">Currencies</button>
+        <button type="button" role="tab" id="tab-alerts" aria-controls="pane-alerts" data-tab="alerts">Alerts<span id="alert-count" class="count num"></span></button>
+        <button type="button" role="tab" id="tab-size" aria-controls="pane-size" data-tab="size">Size</button>
+      </div>
+    </header>
+    <div class="pane" role="tabpanel" id="pane-movers" aria-labelledby="tab-movers"></div>
+    <div class="pane" role="tabpanel" id="pane-fx" aria-labelledby="tab-fx" hidden></div>
+    <div class="pane" role="tabpanel" id="pane-alerts" aria-labelledby="tab-alerts" hidden></div>
+    <div class="pane" role="tabpanel" id="pane-size" aria-labelledby="tab-size" hidden></div>
+  </section>
+
+  <section id="ai" class="panel" aria-label="Assistant"></section>
+</main>
+
+<dialog id="help" aria-labelledby="help-h">
+  <form method="dialog"><button class="x" aria-label="Close help">&times;</button></form>
+  <h2 id="help-h">How this terminal works</h2>
+
+  <p><b>This is the web edition.</b> It runs entirely in your browser: prices come straight from the sources named at the bottom, and your layout, drawings and alerts are kept in this browser only, so nobody else sees them. Headlines are TradingView&rsquo;s. The assistant is the built-in one; connecting an AI model is only possible in the copy that runs on your own computer.</p>
+
+  <h3>Command line</h3>
+  <p>Press <kbd>/</kbd> anywhere, type, press Enter. Arrow keys move through the suggestions.</p>
+  <table class="help-table">
+    <tr><td><code>gold</code> &nbsp;<code>btc</code> &nbsp;<code>aapl</code> &nbsp;<code>ftse</code></td><td>Chart that market. Names and tickers both work.</td></tr>
+    <tr><td><code>btc 15m</code> &nbsp;<code>gold 1d</code></td><td>Market and timeframe together: 1m, 5m, 15m, 1h, 4h, 1d, 1w.</td></tr>
+    <tr><td><code>15m</code></td><td>Change the timeframe of the chart you are on.</td></tr>
+    <tr><td><code>grid</code> &nbsp;<code>trade</code></td><td>A grid of tiles you arrange yourself, or one chart with the order book and tools.</td></tr>
+    <tr><td><code>backtest</code></td><td>Test a set of trading rules on the candles on the chart.</td></tr>
+    <tr><td><code>tv</code> &nbsp;<code>native</code></td><td>Switch the chart between TradingView and the terminal's own candles.</td></tr>
+    <tr><td><code>alert gold &gt; 3700</code></td><td>Tell me when gold rises to 3,700. Use <code>&lt;</code> for falls to.</td></tr>
+    <tr><td><code>pin</code> &nbsp;<code>unpin</code></td><td>Keep the market on the chart at the top of the Markets panel. Any of Kraken's markets can be found by typing its name and then pinned.</td></tr>
+    <tr><td><code>movers</code> &nbsp;<code>fx</code> &nbsp;<code>alerts</code> &nbsp;<code>size</code></td><td>Open that tool.</td></tr>
+    <tr><td><code>status</code></td><td>The feed status report: every data source and how its last answer went. Clicking the lights in the top bar opens it too.</td></tr>
+    <tr><td><code>theme</code> &nbsp;<code>theme atlas</code></td><td>Switch the look: Mission (black and white, launch-control style) or Atlas (black, neon blue, red).</td></tr>
+    <tr><td><code>assistant</code></td><td>Open the assistant panel. Anything longer that is not a market or a command is passed to it, so <code>draw a line at 3650</code> works here too.</td></tr>
+  </table>
+
+  <h3>The grid</h3>
+  <p>Two, four or six tiles: set the number in the bar at the top. Click a tile, then pick a market from the Markets panel or the command line, and a timeframe on the tile. The small menu in each tile&rsquo;s header swaps its chart for headlines, movers, currencies or sessions. <b>Presets</b> has ready-made arrangements, such as gold on four timeframes. Everything you set is remembered. The assistant can arrange it too: <code>gold on 15m, 1h, 4h and daily</code>.</p>
+  <p>The Pepperstone gold tiles are TradingView&rsquo;s own chart of Pepperstone&rsquo;s price, because there is no free feed of it. Nothing here can read or draw inside TradingView&rsquo;s chart, so the assistant&rsquo;s drawings and patterns need a market with the terminal&rsquo;s own candles: the XAUUSD or GOLDC rows for gold.</p>
+
+  <h3>The assistant</h3>
+  <p>The panel on the right. Ask it to read the chart (<code>read this chart</code>), open markets (<code>open bitcoin 15m</code>, <code>open gold and silver</code>), or draw and write on the chart (<code>line at 3650 called target</code>, <code>mark the levels</code>, <code>draw the trend</code>, <code>zone 3600 to 3620</code>, <code>write "watch this" at 3650</code>). <code>undo</code> takes the last drawing off; <code>clear drawings</code> takes them all off. You can also hold Option and click the chart to drop a level.</p>
+  <p>Drawings belong to a market and stay put when you change timeframe or reload. They show on the Native chart, not on TradingView&rsquo;s.</p>
+  <p>Out of the box it is a built-in assistant, not an AI model: it follows a set of requests and reads candles with fixed maths, and nothing you type leaves this device. It only reads and draws: it cannot place trades, it does not predict prices, and what it says is a description of the chart, not advice.</p>
+
+  <h3>Where each number comes from</h3>
+  <p>Every price carries a tag so you always know how fresh it is.</p>
+  <table class="help-table">
+    <tr><td><span class="tag" data-t="LIVE">LIVE</span></td><td>Kraken's public feed, tick by tick: crypto, EUR/USD, GBP/USD. Change is over the last 24 hours.</td></tr>
+    <tr><td><span class="tag" data-t="30S">30S</span></td><td>Gold and silver spot from xaus.com, refreshed every 30 seconds. Indicative mid-market rates.</td></tr>
+    <tr><td><span class="tag" data-t="DELAYED">DELAYED</span></td><td>Indices, oil and other metals from xaus.com's candle feed, checked every couple of minutes. The source does not say how far behind the market it runs, so treat it as delayed.</td></tr>
+    <tr><td><span class="tag" data-t="TOKEN">TOKEN</span></td><td>US shares as tokens traded on Kraken (xStocks) and PAX Gold. Live, but a token can sit away from the real share, most of all when Wall Street is shut.</td></tr>
+    <tr><td><span class="tag" data-t="REF">REF</span></td><td>Currency pairs worked out from xaus.com's reference table.</td></tr>
+    <tr><td><span class="tag" data-t="CHART">CHART</span></td><td>No free number feed, so the chart panel shows TradingView's chart instead.</td></tr>
+    <tr><td><span class="tag" data-t="WIDE">WIDE</span> <span class="tag" data-t="OLD">OLD</span> <span class="tag" data-t="OFF">OFF</span></td><td>A thin market with a wide gap between buyers and sellers; a source that has stopped sending fresh prices; a feed that is not answering at all.</td></tr>
+  </table>
+
+  <h3>The chart</h3>
+  <p>The two dials in Key figures show where the price sits inside the day's range and inside the current hour's range: 0% is the low, 100% the high. Blue lines mark the high of the current hour, red lines the low. Dotted lines are the hour before. The brighter curve is the 20-candle average and the fainter one the 50. Gold spot candles are built from 5-minute samples, so for exact wicks switch the chart to TradingView. The GOLDC row is xaus.com's full candle feed for gold, which does not match its spot price.</p>
+
+  <h3>Backtest</h3>
+  <p>Replays a set of rules over the finished candles on the chart and shows the trades they would have made, the result against simply buying and holding, and a table of the same test with nearby settings. It is deliberately cautious: orders fill on the candle after the one that triggered them, a candle that touches both stop and target counts as a loss, and stops and breakouts fill a little worse than their level. It still cannot see inside a candle, and it knows nothing of financing.</p>
+  <p>Treat a result as a question, not an answer. A few dozen trades prove nothing, settings tuned until the past looks good rarely survive the future, and Kraken markets only load their last 720 candles.</p>
+
+  <h3>What it is not</h3>
+  <p>A screen for watching markets. It has no broker connection and cannot place orders, and nothing on it is advice. Prices from free feeds can be late or wrong: check your broker's price before you trade.</p>
+  <p class="foot">Charts: TradingView Lightweight Charts&trade;, Copyright &copy; 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noopener">tradingview.com</a>. Market data: <a href="https://www.kraken.com/" target="_blank" rel="noopener">Kraken</a> public feeds and <a href="https://xaus.com/" target="_blank" rel="noopener">xaus.com</a>. Headlines link to their publishers.</p>
+</dialog>
+
+<dialog id="status" aria-labelledby="status-h">
+  <form method="dialog"><button class="x" aria-label="Close feed status">&times;</button></form>
+  <h2 id="status-h">Feed status</h2>
+  <p>Every source the terminal uses, and how its last answer went. If something is wrong, press Copy report and paste it into the chat.</p>
+  <div id="status-list" class="status-list"></div>
+  <div class="acts"><button type="button" class="btn" id="status-copy">Copy report</button><span id="status-copied" role="status"></span></div>
+</dialog>
+
+<div id="toasts" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.3.0/dist/lightweight-charts.standalone.production.js" integrity="sha384-qGyrXqhWsMe1Lr86L5fJi0yolgjPNWh66KdDZpqJs28GQzwhNfqrIi26VP6NJ0EP" crossorigin="anonymous"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
