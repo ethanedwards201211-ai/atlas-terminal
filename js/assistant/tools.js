@@ -2,8 +2,10 @@
    The assistant's hands: everything it can do to the terminal, as a list of
    tools. The built-in assistant and a connected AI model both act through
    this one list, so they can do exactly the same things and nothing else:
-   open charts, read the candles on screen, draw on the chart. There is no
-   tool here that places an order, because the terminal cannot.
+   open charts, read the candles on screen, draw on the chart, set price
+   alerts, compare markets, check several timeframes, list what is moving,
+   run the backtester and change what the screen shows. There is no tool
+   here that places an order, because the terminal cannot.
 
    Each tool: { name, description, parameters (JSON schema), run(args) }.
    run() resolves to { ok, did, error, data }:
@@ -18,6 +20,9 @@ import { TAGS, TIMEFRAMES } from '../config.js';
 import { fmt } from '../util.js';
 import { Shapes, PENS } from '../ui/drawings.js';
 import { read, facts, iso, fib, dayStats, zigzag } from './read.js';
+import { STRATEGIES } from '../backtest/engine.js';
+import { sessionsNow } from '../ui/side.js';
+import { THEMES, theme } from '../theme.js';
 
 const TF_IDS = TIMEFRAMES.map((t) => t.id);
 export const tfId = (text) => TF_IDS.find((id) => id.toLowerCase() === String(text || '').trim().toLowerCase()) || null;
@@ -117,6 +122,14 @@ export function makeTools(env) {
     try { const r = panel().chart.timeScale().getVisibleRange(); return r && t < r.from ? ' It is further back than the chart is showing: drag the chart to the right to see it.' : r && t > r.to ? ' It is to the right of what the chart is showing.' : ''; } catch (e) { return ''; }
   }
   const pen = (c) => (PENS[c] ? c : undefined);
+  /** A market's latest quote. A Kraken market nobody is watching yet has none, so ask for it and give it a moment. */
+  async function priced(m) {
+    const have = () => { const q = market.quote(m.id); return q && q.last != null ? q : null; };
+    if (have() || m.feed !== 'kraken') return market.quote(m.id);
+    market.watch(m.id);
+    await new Promise((done) => { const off = bus.on('quote', (id) => { if (id === m.id && have()) { off(); clearTimeout(timer); done(); } }); const timer = setTimeout(() => { off(); done(); }, 2500); });
+    return market.quote(m.id);
+  }
 
   const list = [
     {
@@ -413,6 +426,180 @@ export function makeTools(env) {
           did.push('The chart is now ' + (chart_source === 'native' ? 'Native.' : 'TradingView\u2019s. I can\u2019t read or draw on that one.'));
         }
         return did.length ? ok(did.join(' ')) : fail('Say which workspace or chart source to switch to.');
+      },
+    },
+    {
+      name: 'set_alert',
+      description: 'Set a price alert on a market: the terminal shows a message when its price reaches the level. Alerts are checked in this browser tab, so they only fire while the terminal is open.',
+      parameters: { type: 'object', properties: { market: { type: 'string', description: 'Name or ticker. Leave out for the market on the chart.' }, price: { type: 'number', description: 'The level to watch for.' }, direction: { type: 'string', enum: ['above', 'below'], description: 'Fire when the price rises to the level (above) or falls to it (below). Leave out to go by where the price is now.' } }, required: ['price'] },
+      async run({ market: text, price: level, direction } = {}) {
+        const m = text ? find(text) : market.get(panel().id);
+        level = +level;
+        if (!m) return fail('No market here matches \u201c' + clip(text, 40) + '\u201d.');
+        if (!good(level)) return fail('Say the price to watch for. For example: alert me when gold goes above 3650');
+        if (m.feed === 'tv') return fail(m.ticker + ' is chart-only here, so there is no price to watch.');
+        const q = await priced(m);
+        if (!q || q.last == null) return fail('There is no price for ' + m.ticker + ' yet, so I can\u2019t tell which side of ' + fmt.price(level, m.dp) + ' it is on. Try again once it loads.');
+        const op = direction === 'above' ? '>' : direction === 'below' ? '<' : level >= q.last ? '>' : '<';
+        const problem = env.alerts.add(m.id, op, level);
+        if (problem) return fail(problem);
+        if (env.tab) env.tab('alerts');
+        return ok('Alert set: ' + m.ticker + (op === '>' ? ' rising to ' : ' falling to ') + fmt.price(level, m.dp) + ' (now ' + fmt.price(q.last, m.dp) + '). It fires only while this page is open.',
+          { market: m.ticker, level, direction: op === '>' ? 'above' : 'below', price_now: q.last, note: 'Alerts are checked in this browser tab and only fire while the terminal is open.' });
+      },
+    },
+    {
+      name: 'list_alerts',
+      description: 'The price alerts that are set and still waiting to fire.',
+      parameters: { type: 'object', properties: {} },
+      async run() {
+        const rows = env.alerts.waiting().map((a) => { const m = market.get(a.id), q = market.quote(a.id); return { market: m ? m.ticker : a.id, direction: a.op === '>' ? 'above' : 'below', level: a.level, price_now: q && q.last != null ? q.last : null, dp: m ? m.dp : undefined }; });
+        if (!rows.length) return { ok: true, did: '', say: 'No alerts are waiting. Set one like this: alert me when gold goes above 3650', data: { alerts: [] } };
+        return { ok: true, did: '', say: rows.length + (rows.length === 1 ? ' alert is' : ' alerts are') + ' waiting:',
+          lines: rows.map((r) => r.market + (r.direction === 'above' ? ' rising to ' : ' falling to ') + fmt.price(r.level, r.dp) + (r.price_now != null ? ' (now ' + fmt.price(r.price_now, r.dp) + ')' : '')),
+          note: 'They fire only while this page is open.', data: { alerts: rows.map((r) => ({ market: r.market, direction: r.direction, level: r.level, price_now: r.price_now })) } };
+      },
+    },
+    {
+      name: 'clear_alerts',
+      description: 'Remove price alerts: all of them, or only one market\u2019s.',
+      parameters: { type: 'object', properties: { market: { type: 'string', description: 'Name or ticker. Leave out to remove every alert.' } } },
+      async run({ market: text } = {}) {
+        const m = text ? find(text) : null;
+        if (text && !m) return fail('No market here matches \u201c' + clip(text, 40) + '\u201d.');
+        const n = env.alerts.clear(m ? m.id : undefined);
+        return ok(n ? 'Removed ' + n + (n === 1 ? ' alert' : ' alerts') + (m ? ' for ' + m.ticker : '') + '.' : 'There were no alerts' + (m ? ' for ' + m.ticker : '') + ' to remove.', { removed: n });
+      },
+    },
+    {
+      name: 'get_movers',
+      description: 'The markets that have risen and fallen most since 00:00 UTC, from Kraken\u2019s dollar markets (crypto; thinly traded ones are left out).',
+      parameters: { type: 'object', properties: {} },
+      async run() {
+        let res;
+        try { res = await market.movers(); } catch (err) { return fail('The list of movers did not load: ' + err.message + '.'); }
+        if (!res.count) return fail('No markets came back for the movers list.');
+        const up = res.up.filter((r) => r.pct > 0).slice(0, 5), down = res.down.filter((r) => r.pct < 0).slice(0, 5);
+        const word = (r) => r.base + ' ' + fmt.pct(r.pct), row = (r) => ({ market: r.base + 'USD', change_pct: +r.pct.toFixed(2), price: r.last });
+        const note = 'Crypto on Kraken only. A big move on the day describes today: it says nothing about what comes next.';
+        return { ok: true, did: '', say: 'Since 00:00 UTC, out of ' + res.count + ' Kraken dollar markets:',
+          lines: [up.length ? 'Rising most: ' + up.map(word).join(', ') : 'Nothing is up on the day.', down.length ? 'Falling most: ' + down.map(word).join(', ') : 'Nothing is down on the day.'],
+          note, data: { since: '00:00 UTC', markets_counted: res.count, rising: up.map(row), falling: down.map(row), note } };
+      },
+    },
+    {
+      name: 'read_timeframes',
+      description: 'Read one market on several timeframes at once (direction, change, RSI, where the price sits against its averages) without changing the chart. Use it for "the bigger picture" or "check all timeframes".',
+      parameters: { type: 'object', properties: { market: { type: 'string', description: 'Name or ticker. Leave out for the market on the chart.' }, timeframes: { type: 'array', maxItems: 5, items: { type: 'string', enum: TF_IDS }, description: 'Leave out for 15m, 1h, 4h and 1D.' } } },
+      async run({ market: text, timeframes } = {}) {
+        const m = text ? find(text) : market.get(panel().id);
+        if (!m) return fail('No market here matches \u201c' + clip(text, 40) + '\u201d.');
+        const can = market.can(m);
+        if (!can.candles) return fail(m.ticker + ' is a chart-only market here: its chart is TradingView\u2019s own, and I can\u2019t see inside it. Pick a market with its own candles (anything not tagged CHART).');
+        const asked = [...new Set(Array.isArray(timeframes) && timeframes.length ? timeframes.map(tfId).filter(Boolean) : ['15m', '1h', '4h', '1D'])];
+        const want = asked.filter((t) => can.tfs.includes(t)).slice(0, 5), missing = asked.filter((t) => !can.tfs.includes(t));
+        if (!want.length) return fail(m.ticker + ' has none of those timeframes here.');
+        const rows = [];
+        for (const tf of want) {
+          try {
+            const r = read((await market.candles(m.id, tf)).bars);
+            if (!r.ok) { rows.push({ timeframe: tf, error: r.why }); continue; }
+            const { ma20, ma50 } = r.trend, side = (v) => (v == null ? null : r.last >= v);
+            rows.push({ timeframe: tf, direction: r.trend.direction, change_pct: +r.trend.changePct.toFixed(2), over_candles: r.trend.window, rsi: Math.round(r.momentum.rsi),
+              vs_averages: side(ma50) == null ? (side(ma20) ? 'above its 20 average' : 'below its 20 average') : side(ma20) && side(ma50) ? 'above its 20 and 50 averages' : !side(ma20) && !side(ma50) ? 'below its 20 and 50 averages' : 'between its 20 and 50 averages',
+              range_position_pct: Math.round(r.range.position) });
+          } catch (err) { rows.push({ timeframe: tf, error: err.message }); }
+        }
+        const read_ = rows.filter((r) => !r.error);
+        if (!read_.length) return fail('None of ' + m.ticker + '\u2019s timeframes loaded: ' + rows[0].error + '.');
+        const lines = rows.map((r) => (r.error ? r.timeframe + ': did not load (' + r.error + ')' : r.timeframe + ': ' + r.direction + ', ' + fmt.pct(r.change_pct) + ' over its last ' + r.over_candles + ' candles, RSI ' + r.rsi + ', ' + r.vs_averages));
+        const by = (d) => read_.filter((r) => r.direction === d).map((r) => r.timeframe), parts = ['up', 'down', 'sideways'].map((d) => (by(d).length ? d + ' on ' + by(d).join(', ') : '')).filter(Boolean);
+        const sum = read_.length > 1 && parts.length === 1 ? 'All ' + read_.length + ' read ' + read_[0].direction + '.' : 'It reads ' + parts.join('; ') + '.';
+        const tag = market.tag(m, market.quote(m.id));
+        const note = 'Each line covers that timeframe\u2019s own recent candles, so the lines describe different stretches of time. ' + freshness(m, tag) + (missing.length ? ' No ' + missing.join(' or ') + ' candles for ' + m.ticker + ' here.' : '');
+        return { ok: true, did: '', say: m.ticker + ' across ' + read_.length + (read_.length === 1 ? ' timeframe. ' : ' timeframes. ') + sum, lines, note, data: { market: m.ticker, timeframes: rows, summary: sum, note } };
+      },
+    },
+    {
+      name: 'compare_markets',
+      description: 'Put two to four markets side by side in words: the latest price and the move on the day for each. It does not change the chart.',
+      parameters: { type: 'object', properties: { markets: { type: 'array', minItems: 2, maxItems: 4, items: { type: 'string', description: 'Name or ticker.' } } }, required: ['markets'] },
+      async run({ markets } = {}) {
+        const found = [], missed = [];
+        for (const t of (Array.isArray(markets) ? markets : []).slice(0, 4)) { const m = find(t); if (!m) missed.push(clip(t, 30)); else if (!found.includes(m)) found.push(m); }
+        if (found.length < 2) return fail((missed.length ? 'I could not find ' + missed.map((x) => '\u201c' + x + '\u201d').join(' or ') + '. ' : '') + 'Name two markets to compare. For example: compare gold and bitcoin');
+        const rows = [];
+        for (const m of found) { const q = await priced(m), tag = market.tag(m, q); rows.push({ m, q, tag, pct: q && q.pct != null ? q.pct : null }); }
+        const lines = rows.map(({ m, q, tag, pct }) => (q && q.last != null
+          ? m.ticker + ': ' + fmt.price(q.last, m.dp) + (pct != null ? ', ' + fmt.pct(pct) + (m.feed === 'kraken' ? ' over 24 hours' : ' on the day') : ', no change figure') + (tag === 'LIVE' ? '' : ' (' + tag + ')')
+          : m.ticker + ': no price here' + (m.feed === 'tv' ? ', it is chart-only' : ' right now (' + tag + ')')));
+        const moved = rows.filter((r) => r.pct != null).sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
+        const say = moved.length >= 2 ? moved[0].m.ticker + ' has moved the most of these (' + fmt.pct(moved[0].pct) + ').' : 'Side by side:';
+        const mixed = new Set(moved.map((r) => r.m.feed === 'kraken')).size > 1;
+        const note = (mixed ? 'Kraken markets show their change over 24 hours and the others their change on the day, so the figures are not measured over the same stretch. ' : '') + 'Tags in brackets say how fresh a price is.' + (missed.length ? ' No market matched ' + missed.map((x) => '\u201c' + x + '\u201d').join(', ') + '.' : '');
+        return { ok: true, did: '', say, lines, note, data: { markets: rows.map(({ m, q, tag, pct }) => ({ market: m.ticker, name: m.name, price: q && q.last != null ? q.last : null, change_pct: pct == null ? null : +pct.toFixed(2), change_over: m.feed === 'kraken' ? '24 hours' : 'the day', data_tag: tag })), note } };
+      },
+    },
+    {
+      name: 'run_backtest',
+      description: 'Replay a set of trading rules over the finished candles on the chart and report what they would have done: number of trades, share of winners, result against simply holding, and the deepest fall. It opens the Backtest workspace. A test of the past, never a forecast.',
+      parameters: { type: 'object', properties: { rules: { type: 'string', enum: STRATEGIES.map((x) => x.id), description: STRATEGIES.map((x) => x.id + ' = ' + x.name).join('; ') + '. Leave out to keep the rules already chosen in the Backtest panel.' }, market: { type: 'string', description: 'Name or ticker. Leave out for the market on the chart.' }, timeframe: { type: 'string', enum: TF_IDS } } },
+      async run({ rules, market: text, timeframe } = {}) {
+        const strat = rules ? STRATEGIES.find((x) => x.id === String(rules).toLowerCase() || x.name.toLowerCase() === String(rules).toLowerCase()) : null;
+        if (rules && !strat) return fail('There is no rule set called \u201c' + clip(rules, 30) + '\u201d. Choose from: ' + STRATEGIES.map((x) => x.name).join(', ') + '.');
+        const tf = tfId(timeframe), was = panel(), target = text ? find(text) : market.get(was.id);
+        if (!target) return fail('No market here matches \u201c' + clip(text, 40) + '\u201d.');
+        if (!market.can(target).candles) return fail(target.ticker + ' is a chart-only market here, so there are no candles of its own to test. Name one that has them, for example: backtest rsi swing on bitcoin 1h');
+        env.workspace('test');                                   // the test runs on the main chart
+        const p = panel();
+        if (target.id !== p.id || (tf && tf !== p.tf)) { const wait = loaded(p); env.pick(target.id, tf || (target.id !== p.id && was !== p ? was.tf : undefined)); await wait; }
+        const first = await nativeFirst();
+        if (first.error) return fail(first.error.replace('draw on it', 'test it').replace('to draw on', 'to test'));
+        // "run a backtest" with no rules named keeps the panel's choice, unless that one cannot run on this timeframe (Hour breakout needs candles under an hour)
+        const res = env.backtest.test(strat ? strat.id : env.backtest.strat.needs(panel().tfObj().sec) ? 'cross' : undefined);
+        if (res.error) return fail(res.error);
+        const st = res.stats, days = (st.to - st.from) / 86400, span = days >= 2 ? Math.round(days) + ' days' : Math.round(days * 24) + ' hours';
+        const head = res.rules + ' on ' + res.market + ' ' + res.timeframe + ', ' + st.candles + ' finished candles (' + span + ')';
+        const say = st.trades
+          ? head + ': ' + st.trades + (st.trades === 1 ? ' trade, ' : ' trades, ') + Math.round(st.winRate) + '% of them winners. Result ' + fmt.pct(st.net) + ' after costs, against ' + fmt.pct(st.hold) + ' for simply buying and holding. Deepest fall along the way: ' + st.drawdown.toFixed(1) + '%.'
+          : head + ': these rules made no trades.';
+        const note = 'That is what the rules did on past candles, with the costs set in the Backtest panel. ' + (st.trades && st.trades < 30 ? st.trades + ' trades is too few to prove anything. ' : '') + 'It says nothing about what comes next, and it is not advice. The panel shows every trade and how nearby settings compare.';
+        return { ok: true, did: 'Ran the backtest.', say, note, data: { rules: res.rules, market: res.market, timeframe: res.timeframe, candles: st.candles, span, trades: st.trades, win_rate_pct: st.winRate == null ? null : Math.round(st.winRate), result_pct: +st.net.toFixed(2), buy_and_hold_pct: st.hold == null ? null : +st.hold.toFixed(2), deepest_fall_pct: +st.drawdown.toFixed(2), cost_per_side_pct: res.cost, side: res.side, note } };
+      },
+    },
+    {
+      name: 'get_sessions',
+      description: 'Which trading sessions are open right now (Sydney, Tokyo, London and New York for currencies; the London and New York share markets) and when each next opens or closes. Standard weekday hours: holidays are not known.',
+      parameters: { type: 'object', properties: {} },
+      async run() {
+        const now = Date.now(), rows = sessionsNow(new Date(now)), span = (ms) => fmt.span((ms - now) / 1000).replace(/ \d+s$/, '');
+        const open = rows.filter((r) => r.open), shut = rows.filter((r) => !r.open);
+        const note = 'Standard weekday hours, with no holidays taken into account: around Christmas and other holidays many of these close or shut early. Crypto trades around the clock.';
+        return { ok: true, did: '', say: open.length ? open.length + ' of ' + rows.length + ' are open by the clock:' : 'None of them is open by the clock right now.',
+          lines: [open.length ? 'Open: ' + open.map((r) => r.name + (r.flipAt ? ' (closes in ' + span(r.flipAt) + ')' : '')).join(', ') : null, shut.length ? 'Closed: ' + shut.map((r) => r.name + (r.flipAt ? ' (opens in ' + span(r.flipAt) + ')' : '')).join(', ') : null].filter(Boolean),
+          note, data: { sessions: rows.map((r) => ({ name: r.name, open: r.open, local_time: r.clock, changes_in: r.flipAt ? span(r.flipAt) : null })), note } };
+      },
+    },
+    {
+      name: 'set_overlay',
+      description: 'Show or hide the chart\u2019s own overlays: the 20 and 50 candle moving averages, and the lines marking the high and low of this hour and the hour before.',
+      parameters: { type: 'object', properties: { averages: { type: 'boolean' }, hour_lines: { type: 'boolean' } } },
+      async run({ averages, hour_lines } = {}) {
+        if (averages == null && hour_lines == null) return fail('Say what to show or hide: the averages or the hour lines.');
+        const p = panel();
+        if (p.compact) return fail('The small charts in the Grid do not carry these. Open the market in the Trade view first.');
+        p.overlay({ ma: averages, hl: hour_lines });
+        return ok([averages == null ? '' : (averages ? 'Showing' : 'Hid') + ' the 20 and 50 candle averages.', hour_lines == null ? '' : (hour_lines ? 'Showing' : 'Hid') + ' the hour high and low lines.'].filter(Boolean).join(' '));
+      },
+    },
+    {
+      name: 'set_theme',
+      description: 'Change the terminal\u2019s look. Leave the name out to switch to the next one.',
+      parameters: { type: 'object', properties: { name: { type: 'string', enum: THEMES.map((t) => t.id) } } },
+      async run({ name } = {}) {
+        const problem = env.theme(name || undefined);
+        if (problem) return fail(problem);
+        return ok('Changed the look to ' + (THEMES.find((t) => t.id === theme()) || {}).name + '.', { theme: theme() });
       },
     },
   ];
