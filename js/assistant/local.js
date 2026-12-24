@@ -44,7 +44,7 @@ export function numbers(text) {
   return out;
 }
 
-const VERBS = 'draw|mark|write|note|add|put|analy[sz]e|read|clear|remove|delete|switch|open|show|label|tell|give|plot|shade|describe|summari[sz]e|undo|drop|load|go|change|what|how|highlight|wipe|erase';
+const VERBS = 'draw|mark|write|note|add|put|analy[sz]e|read|clear|remove|delete|switch|open|show|label|tell|give|plot|shade|describe|summari[sz]e|undo|drop|load|go|change|what|how|highlight|wipe|erase|compare|check|alert|hide|run|back ?test|test|explain|set|turn';
 /** Split "open bitcoin 15m and mark the levels" into its two requests. Words inside double quotes are left alone. */
 export function clauses(text) {
   const kept = [], safe = String(text).replace(/["\u201c]([^"\u201d]*)["\u201d]/g, (_, q) => { kept.push(q); return '\u0001' + (kept.length - 1) + '\u0001'; });
@@ -61,14 +61,96 @@ const OPEN = /^(?:can you\s+|could you\s+|please\s+)*(?:open|show|load|chart|dis
 const quoted = (s) => (s.match(/["\u201c]([^"\u201d]+)["\u201d]/) || [])[1];
 const tidy = (s) => String(s || '').replace(/^[\s"'\u201c\u2018:,\-]+|[\s"'\u201d\u2019.,!]+$/g, '').replace(/\s+/g, ' ');
 
+/* ---- plain-English meanings of the words the terminal uses ------------------------------ */
+export const GLOSSARY = [
+  { key: 'rsi', names: /\b(?:rsi|relative strength(?: index)?)\b/, text: 'RSI (relative strength index) is a 0 to 100 gauge of recent gains against recent losses, over 14 candles here. Above 70 means the last stretch was mostly gains, below 30 mostly losses, and around 50 is even. It describes what has just happened, not what comes next.' },
+  { key: 'atr', names: /\b(?:atr|average true range|typical candle)\b/, text: 'ATR (average true range) is the size of a typical candle lately, wicks included, averaged over 14 candles. It tells you how much this market normally moves in one candle of the timeframe you are on.' },
+  { key: 'average', names: /\b(?:moving averages?|ma ?20|ma ?50|sma|ema|averages?)\b/, text: 'A moving average is the average closing price of the last so-many candles, redrawn every candle, so it smooths the wiggles into a line. The chart shows two: the last 20 candles (brighter) and the last 50 (fainter). Price above both means recent closes have been higher than earlier ones.' },
+  { key: 'trendline', names: /\btrend ?lines?\b/, text: 'A trend line is a straight line drawn through a run of higher lows (in a rise) or lower highs (in a fall). It shows the slope the price has been keeping to. \u201cDraw the trend\u201d adds one when the chart has a clean one.' },
+  { key: 'fib', names: /\b(?:fib(?:onacci|s)?(?: (?:levels?|retracements?))?|retracements?)\b/, text: 'Fibonacci levels split a move, from its low to its high, at set fractions: 23.6%, 38.2%, 50%, 61.8% and 78.6%. Traders watch them as places a pullback might pause. \u201cDraw fib\u201d puts them on the chart\u2019s range. They are a convention, not a law.' },
+  { key: 'levels', names: /\b(?:support(?: and resistance)?|resistance|s\/r|levels?)\b/, text: 'Support and resistance are prices where the market has turned around before. Support sits below the price, where falls have stopped; resistance sits above, where rises have stopped. \u201cMark the levels\u201d draws the ones this chart has turned at most. They are a record of the past, not a promise.' },
+  { key: 'candle', names: /\b(?:candles?(?:sticks?)?|wicks?|bod(?:y|ies))\b/, text: 'Each candle is one slice of time (15 minutes on a 15m chart). The thick body runs from the price it opened at to the price it closed at: green when it closed higher, red when lower. The thin wicks reach to the highest and lowest prices touched in that slice.' },
+  { key: 'timeframe', names: /\btime ?frames?\b/, text: 'The timeframe is how much time each candle covers: 1m, 5m, 15m, 1h, 4h, a day or a week. Short ones show detail and noise; long ones show the bigger picture. \u201cCheck all timeframes\u201d reads several at once.' },
+  { key: 'swing', names: /\b(?:swings?|pivots?|turning points?)\b/, text: 'A swing, or turning point, is a candle whose high is higher (or low is lower) than the few candles either side of it: a small peak or dip. Levels, trend lines and patterns are all built from them.' },
+  { key: 'spread', names: /\b(?:spread|bid(?: and ask)?|ask)\b/, text: 'The bid is the best price a buyer is offering, the ask is the best price a seller wants, and the spread is the gap between them. A wide spread means a thin market, where the last price is a rougher guide. The terminal tags those WIDE.' },
+  { key: 'backtest', names: /\bback ?test(?:ing|er|s)?\b/, text: 'A backtest replays a fixed set of rules over past candles and adds up the trades they would have made. It shows how a rule behaves, and it is easy to fool yourself with: a few trades prove little, and settings tuned to the past rarely hold up. \u201cRun a backtest\u201d does one on this chart.' },
+  { key: 'drawdown', names: /\b(?:draw ?downs?|deepest fall)\b/, text: 'Drawdown is the biggest fall from a high point to a later low, in percent. In a backtest it is the worst losing stretch the rules went through: what you would have had to sit through.' },
+  { key: 'breakout', names: /\bbreak ?outs?\b/, text: 'A breakout is the price moving beyond a level that had been holding it, such as the high of a range. Some carry on; many fall back inside. The hour high and low lines on the chart show the last hour\u2019s range.' },
+  { key: 'volatility', names: /\bvolatil\w*\b/, text: 'Volatility is how much the price moves around. The terminal measures it as the size of a typical candle (ATR) and says whether that is quiet, normal or busy against this chart\u2019s own recent habit.' },
+  { key: 'momentum', names: /\bmomentum\b/, text: 'Momentum is how one-sided the recent candles have been. The terminal reads it from RSI: mostly gains lately, mostly losses, or about even.' },
+  { key: 'volume', names: /\bvolume\b/, text: 'Volume is how much was traded in a candle. A move on unusually high volume had more trading behind it than one on low volume. Only markets that report volume show it.' },
+  { key: 'zone', names: /\bzones?\b/, text: 'A zone is a shaded band between two prices, for when an area matters more than one exact line. \u201cZone 3600 to 3620\u201d draws one.' },
+  { key: 'tags', names: /\b(?:tags?|live|delayed|30s|token(?:i[sz]ed)?|ref|chart[- ]only|old|off|wide|wait)\b/, text: 'The tag beside a price says where it comes from and how fresh it is. LIVE means tick by tick from Kraken. 30S means gold and silver spot, refreshed every 30 seconds. DELAYED means a candle feed that runs behind the market by an amount the source does not state. TOKEN means a share or gold in tokenised form on Kraken, which can sit away from the real thing. REF means a reference rate. CHART means there is no number feed, only TradingView\u2019s chart. OLD, OFF and WAIT mean a feed has gone stale, is not answering, or has not answered yet.' },
+];
+const NOW_TERMS = ['rsi', 'atr', 'momentum', 'volatility', 'levels', 'spread', 'volume', 'average'];          // "what's the RSI" asks for the number, not the meaning
+/** The glossary entry a short phrase is about, when the phrase is about nothing else. */
+export function glossary(phrase) {
+  const t = String(phrase).toLowerCase().replace(/[^a-z0-9/ ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  for (const g of GLOSSARY) {
+    const m = t.match(g.names);
+    if (m && !t.replace(m[0], ' ').replace(/\b(?:an?|the|tags?|labels?|lines?|levels?|index|indicators?|on|in|of|for|this|chart|here|trading|markets?|prices?|and|is|are)\b/g, ' ').trim()) return g;
+  }
+  return null;
+}
+
 /** What one request means, as steps. resolve(text, strict) finds a market: strict means "only on a confident match". */
 function one(raw, resolve) {
   const lc = raw.toLowerCase().replace(/[?!.]+$/, '').trim();
   if (!lc) return [];
   if (ADVICE.test(lc)) return [{ do: 'advice' }];
-  if (/^(help|commands?|menu|what can you do|what do you do|what are you|who are you|how do (i|you) (use|work))\b/.test(lc) || lc === '?') return [{ do: 'help' }];
+  if (/^(help|commands?|menu|what (?:else )?can (?:you|i) (?:do|ask|say|type)|what do you do|what are you|who are you|how do (i|you) (use|work)|capabilities|features)\b/.test(lc) || lc === '?') return [{ do: 'help' }];
   if (/^(hi|hello|hey|yo|sup|hiya|morning|afternoon|evening)\b/.test(lc) && lc.length < 16) return [{ do: 'hello' }];
   if (/^(thanks|thank you|cheers|nice|great|ok|okay|cool|perfect|ta|good)\b/.test(lc) && lc.length < 24) return [{ do: 'thanks' }];
+
+  /** The market named in a request once its other words are set aside, or '' for the one on the chart. */
+  const pickMarket = (text, stop) => { const name = tidy(text.replace(/\$?\s?\d[\d,]*(?:\.\d+)?k?\b/gi, ' ').replace(stop, ' ').replace(FILLER, ' ').replace(/[?!.,;:]+/g, ' ')); return name && resolve(name, false) ? name : ''; };
+
+  // what a word means: "what is RSI", "explain support and resistance", "what does DELAYED mean"
+  const ask = lc.match(/^(?:what(?:'s|\u2019s| is| are| does| do)?|whats|explain|define|meaning of|what do you mean by|tell me about)\s+(the\s+|an?\s+)?(.+?)(?:\s+(?:mean|means|stand for|work|works))?$/);
+  if (ask) {
+    const g = glossary(ask[2]), now = (ask[1] || '').trim() === 'the' && !/\b(?:mean|means|stand for|work|works)$/.test(lc);
+    if (g && !(now && NOW_TERMS.includes(g.key))) return [{ do: 'explain', term: g.key }];
+  }
+
+  // price alerts: "alert me when gold goes above 3650", "my alerts", "clear alerts"
+  if (/\balerts?\b/.test(lc) || (/\b(?:tell|notify|ping|warn|message|let) me\b.*\b(?:when|if|once|know)\b/.test(lc) && numbers(raw).length)) {
+    const name = pickMarket(raw, /\b(?:alerts?|alarms?|tell|notify|ping|warn|message|let|me|know|when|if|once|it|price|prices|gets?|goes?|going|go|is|are|hits?|reach(?:es)?|cross(?:es)?|breaks?|rises?|falls?|drops?|dips?|climbs?|moves?|trades?|above|over|past|below|under|beneath|out|up|down|higher|lower|than|set|add|create|make|new|an?|my|all|any|every|clear|remove|delete|cancel|wipe|stop|get rid|list|show|what|which|do|i|have|got|waiting)\b/gi);
+    if (/\b(clear|remove|delete|cancel|wipe|stop|get rid of)\b/.test(lc)) return [{ do: 'alerts_clear', market: name }];
+    const level = numbers(raw)[0];
+    if (level == null) return /\b(set|add|create|make|new)\b|\bme\b/.test(lc) ? [{ do: 'say', text: 'An alert needs a price. For example: alert me when gold goes above 3650' }] : [{ do: 'alerts_list' }];
+    const direction = /\b(above|over|past|rises?|climbs?|higher|breaks? (?:out|above|up)|goes up|up to|tops?)\b/.test(lc) ? 'above' : /\b(below|under|beneath|falls?|drops?|dips?|lower|breaks? (?:down|below)|goes down|down to|loses)\b/.test(lc) ? 'below' : undefined;
+    return [{ do: 'alert', market: name, price: level, direction }];
+  }
+
+  // the chart's own overlays: "hide the averages", "show the hour lines" (before the clearing rule: these are not drawings)
+  const AVG = /\b(?:moving averages?|averages|ma ?(?:20|50)(?:\/50)?|mas|emas?|smas?)\b/, HOUR = /\bhour(?:ly)? (?:lines?|levels?|highs?(?: and lows?)?|h\/l|hl|range)\b/;
+  if ((AVG.test(lc) || HOUR.test(lc)) && !numbers(raw.replace(/\b(?:20|50)\b/g, ' ')).length) {
+    const off = /\b(?:hide|remove|turn off|switch off|get rid of|take off|lose|no|without|off)\b/.test(lc), on = /\b(?:show|turn on|switch on|add|put|bring back|display|on|with)\b/.test(lc);
+    if (off || on) return [{ do: 'overlay', averages: AVG.test(lc) ? !off : undefined, hour: HOUR.test(lc) ? !off : undefined }];
+  }
+
+  // the look of the terminal
+  if (/^(?:switch|change|swap|toggle|use|set|try|next)\b.*\b(?:theme|look|skin|style)\b|^(?:(?:next|other|change|switch) )?(?:theme|look)$|^(?:(?:switch|change|go) to )?(?:the )?(?:atlas|mission)(?: theme| look| mode)?$/.test(lc)) return [{ do: 'theme', name: (lc.match(/\b(atlas|mission)\b/) || [])[1] }];
+
+  // which sessions are open
+  if (/\b(?:market|trading|session) (?:hours|times)\b|\bsessions?\b|\bwhat(?:'s|\u2019s| is) open\b|\b(?:is|are|when|what|which|does|do)\b.*\b(?:london|new york|tokyo|sydney|nyse|lse|stock markets?|share markets?|markets?|exchanges?)\b.*\b(?:open|opens|closed?|closes|shut|trading)\b/.test(lc) && !numbers(raw).length) return [{ do: 'sessions' }];
+
+  // what is moving
+  if (/\b(?:movers?|gainers?|losers?|risers?|fallers?)\b|\bwhat(?:'s|\u2019s|s| is| are)? (?:moving|pumping|dumping|hot|flying|running|up (?:the )?most|down (?:the )?most)\b|\bbiggest (?:moves?|winners?|losers?|gainers?|risers?|fallers?)\b|\btop (?:coins|crypto|performers?)\b/.test(lc)) return [{ do: 'movers' }];
+
+  // one market read on several timeframes: "check all timeframes", "the bigger picture on gold"
+  if (/\b(?:all|every|each|multiple|several|different|higher|other|across(?: the)?) time ?frames\b|\bmulti[- ]?time ?frames?\b|\bmtf\b|\bbigger picture\b|\btime ?frames? (?:check|summary|overview|read)\b/.test(lc)) {
+    const name = pickMarket(raw, /\b(?:all|every|each|multiple|several|different|higher|other|across|multi|time ?frames?|mtf|bigger|picture|check|read|analy[sz]e|analysis|summary|summar(?:ise|ize)|overview|trend|what(?:'s| is)?|whats|how(?:'s| is)?|does|do|look(?:s|ing)?|like|give|tell|show|open|put|see|me|is|are|it|this|that|run|quick)\b/gi);
+    if (OPEN.test(raw) && !/\b(?:check|read|analy[sz]e|summar\w*|overview|trend|look(?:s|ing)? like)\b/.test(lc)) return [{ do: 'grid', markets: ['15m', '1h', '4h', '1D'].map(() => name), tfs: ['15m', '1h', '4h', '1D'] }];
+    return [{ do: 'mtf', market: name }];
+  }
+
+  // two to four markets side by side in words
+  if (/\bcompar(?:e|ing|ison)\b|\bdifference between\b|\bwhich (?:is|has|one is|one has)\b.*\b(?:stronger|weaker|up more|down more|moved more|moving more)\b/.test(lc)) {
+    const names = raw.replace(/\b(?:compar(?:e|ing|ison)|difference|between|which|is|has|one|stronger|weaker|up|down|moved|moving|more|today|now|right|please|can you|could you|the|performance|of|how|doing|are|prices?)\b/gi, ' ').split(/\s*(?:,|\+|\band\b|\bor\b|\bvs\.?\b|\bversus\b|\bwith\b|\bto\b|\bagainst\b)\s*/i).map(tidy).filter(Boolean);
+    const hits = names.filter((n) => resolve(n, false));
+    return hits.length >= 2 ? [{ do: 'compare', markets: hits.slice(0, 4) }] : [{ do: 'say', text: 'Name two markets to compare. For example: compare gold and bitcoin' }];
+  }
 
   if (/\b(undo|(remove|delete|clear|erase) (the |that |my )?last|take (that|it) (off|back))\b/.test(lc)) return [{ do: 'clear', last: true }];
   if (/\b(clear|remove|delete|wipe|erase|get rid of|take off)\b/.test(lc) && /\b(drawings?|lines?|levels?|notes?|zones?|marks?|markings?|everything|all|chart|them|it|annotations?)\b/.test(lc)) return [{ do: 'clear' }];
@@ -77,6 +159,14 @@ function one(raw, resolve) {
   if (ws) return [{ do: 'view', workspace: ws[1].startsWith('back') ? 'backtest' : ws[1] }];
   if (/^(?:(?:switch|change|go|flip) to |use |show )?(?:the )?(?:trading ?view|tv)(?: chart| view)?$/.test(lc)) return [{ do: 'view', source: 'tradingview' }];
   if (/^(?:(?:switch|change|go|flip) (?:back )?to |use |show )?(?:the )?native(?: chart| candles| view)?$/.test(lc)) return [{ do: 'view', source: 'native' }];
+
+  // run the backtester and report: "run a backtest", "backtest rsi swing on bitcoin 1h" (a bare "backtest" just opens its workspace, above)
+  if (/\bback ?test(?:ing|er|s)?\b|\btest\b.*\b(?:rules?|strategy|system)\b/.test(lc)) {
+    const bt = timeframe(raw);
+    const rules = /\brsi\b/.test(lc) ? 'rsi' : /\b(?:channel|donchian|turtle)\b/.test(lc) ? 'channel' : /\b(?:averages?|ma|sma|ema|cross(?:over)?)\b/.test(lc) ? 'cross' : /\bhour\b/.test(lc) ? 'hour' : undefined;
+    const name = pickMarket(bt.rest, /\b(?:back ?test(?:ing|er|s)?|test|run|do|try|rules?|strategy|system|rsi|swing|channel|donchian|turtle|break ?outs?|averages?|moving|ma|sma|ema|cross(?:over)?|hour|this|that|it|these|with|using|an?|my|can you|could you|please|how|would|does|did|have|done)\b/gi);
+    return [{ do: 'backtest', rules, market: name, tf: bt.tf }];
+  }
 
   // one market on several timeframes: "gold on 15m, 1h, 4h and daily" fills the grid
   const many = timeframes(raw.replace(OPEN, ''));
@@ -197,14 +287,50 @@ export const HELP = [
   'Write: \u201cwrite "watch this" at 3650\u201d, \u201cadd a note saying breakout\u201d',
   'Tidy: \u201cundo\u201d, \u201cclear drawings\u201d',
   'Prices: \u201cprice of silver\u201d',
+  'Alerts: \u201calert me when gold goes above 3650\u201d, \u201cmy alerts\u201d, \u201cclear alerts\u201d',
+  'Bigger picture: \u201ccheck all timeframes\u201d, \u201ccompare gold and bitcoin\u201d, \u201cwhat\u2019s moving\u201d, \u201cwhich markets are open\u201d',
+  'Test and explain: \u201crun a backtest\u201d, \u201cbacktest rsi swing on bitcoin 1h\u201d, \u201cwhat is RSI\u201d',
+  'Screen: \u201chide the averages\u201d, \u201cshow the hour lines\u201d, \u201cswitch theme\u201d',
 ];
-const part = (r) => (r.ok ? [r.did && { kind: 'did', text: r.did }, r.say && { kind: 'text', text: r.say }] : [{ kind: 'error', text: r.error }]).filter(Boolean);
+/** Everything it can do, as examples to tap. An item marked 1 is put in the message box instead of being run, because it needs your own numbers or removes something. */
+export const MENU = [
+  { title: 'Read', items: [['read this chart'], ['check all timeframes'], ['what\u2019s moving'], ['compare gold and bitcoin'], ['price of silver'], ['which markets are open']] },
+  { title: 'Open', items: [['open gold 15m'], ['open gold and bitcoin'], ['gold on 15m, 1h, 4h and daily'], ['daily']] },
+  { title: 'Draw', items: [['mark the levels'], ['draw the trend'], ['mark the swings'], ['draw fib'], ['mark yesterday\u2019s high and low'], ['mark the highest point'], ['line at 3650 called target', 1], ['zone 3600 to 3620', 1], ['write "watch this" at 3650', 1], ['vertical line at 14:00', 1]] },
+  { title: 'Alerts', items: [['alert me when gold goes above 3650', 1], ['my alerts'], ['clear alerts', 1]] },
+  { title: 'Test', items: [['run a backtest'], ['backtest rsi swing on bitcoin 1h']] },
+  { title: 'Explain', items: [['what is RSI'], ['what is a trend line'], ['what does DELAYED mean'], ['what is a backtest']] },
+  { title: 'Screen', items: [['hide the averages'], ['show the averages'], ['switch theme'], ['undo'], ['clear drawings', 1]] },
+];
+const part = (r) => (r.ok ? [r.did && { kind: 'did', text: r.did }, r.say && { kind: 'text', text: r.say }, r.lines && r.lines.length && { kind: 'list', items: r.lines }, r.note && { kind: 'fine', text: r.note }] : [{ kind: 'error', text: r.error }]).filter(Boolean);
 
 async function act(s, tools) {
   switch (s.do) {
     case 'advice': return [{ kind: 'text', text: 'I don\u2019t make buy or sell calls, and I don\u2019t predict prices: nobody can do that reliably, and I\u2019m a chart reader, not an adviser. What I can do is tell you what this chart has done so far (direction, momentum, the levels it has turned at), so the decision stays yours. Say \u201cread this chart\u201d.' }];
-    case 'help': return [{ kind: 'text', text: 'Things I understand:' }, { kind: 'list', items: HELP }, { kind: 'text', text: 'You can chain them: \u201copen bitcoin 15m and mark the levels\u201d. Option-click the chart to drop a level yourself.' }];
-    case 'hello': return [{ kind: 'text', text: 'Hello. Ask me to read the chart, open a market, or draw on it. Type help for the full list.' }];
+    case 'help': return [{ kind: 'text', text: 'Here is what I can do. Tap one to try it. The outlined ones go into the message box first, so you can change the market or the price.' }, { kind: 'menu', groups: MENU },
+      { kind: 'fine', text: 'Chain requests with \u201cand\u201d: \u201copen bitcoin 15m and mark the levels\u201d. I read and draw: I can\u2019t place trades, and nothing I say is advice.' }];
+    case 'hello': return [{ kind: 'text', text: 'Hello. I can read the chart, open markets, draw on it, set price alerts, check several timeframes, compare markets and run a backtest. Type help to see it all.' }];
+    case 'explain': {
+      const g = GLOSSARY.find((x) => x.key === s.term), out = [{ kind: 'text', text: g.text }], v = tools.look();
+      if (!v.error && v.r.ok) {                                    // where the chart on screen has a number for it, say it
+        const r = v.r, c = v.ctx, on = 'On this chart (' + c.ticker + ' ' + c.tf + ') ';
+        const now = s.term === 'rsi' || s.term === 'momentum' ? on + 'RSI is ' + Math.round(r.momentum.rsi) + ' right now.'
+          : s.term === 'atr' || s.term === 'volatility' ? on + 'a typical candle is ' + c.price(r.movement.atr) + ' (' + r.movement.atrPct.toFixed(2) + '% of the price), which is ' + r.movement.state + ' for it.'
+            : s.term === 'average' && r.trend.ma20 != null ? on + 'the 20-candle average is ' + c.price(r.trend.ma20) + (r.trend.ma50 != null ? ' and the 50-candle one is ' + c.price(r.trend.ma50) : '') + '. The last price is ' + c.price(r.last) + '.' : '';
+        if (now) out.push({ kind: 'fine', text: now });
+      }
+      return out;
+    }
+    case 'alert': return part(await tools.run('set_alert', { market: s.market || undefined, price: s.price, direction: s.direction }));
+    case 'alerts_list': return part(await tools.run('list_alerts'));
+    case 'alerts_clear': return part(await tools.run('clear_alerts', { market: s.market || undefined }));
+    case 'movers': return part(await tools.run('get_movers'));
+    case 'mtf': return part(await tools.run('read_timeframes', { market: s.market || undefined }));
+    case 'compare': return part(await tools.run('compare_markets', { markets: s.markets }));
+    case 'backtest': return part(await tools.run('run_backtest', { rules: s.rules, market: s.market || undefined, timeframe: s.tf || undefined }));
+    case 'sessions': return part(await tools.run('get_sessions'));
+    case 'overlay': return part(await tools.run('set_overlay', { averages: s.averages, hour_lines: s.hour }));
+    case 'theme': return part(await tools.run('set_theme', { name: s.name }));
     case 'thanks': return [{ kind: 'text', text: 'Any time.' }];
     case 'say': return [{ kind: 'text', text: s.text }];
     case 'clear': return part(await tools.run('clear_drawings', { last_only: !!s.last }));
@@ -266,7 +392,7 @@ async function act(s, tools) {
       if (s.draw) out.push(...await act({ do: 'markup' }, tools));
       return out;
     }
-    default: return [{ kind: 'text', text: 'I didn\u2019t catch that. I\u2019m the built-in helper, not an AI model: I follow set requests like these.' }, { kind: 'list', items: HELP.slice(0, 5) }, { kind: 'text', text: 'To ask anything in your own words, the panel needs a real AI model connected.', web: 'This web edition has the built-in helper only. Asking in your own words needs an AI model, which works in the copy that runs on your own computer.' }, { kind: 'button', label: 'How to connect one', run: 'brain' }];
+    default: return [{ kind: 'text', text: 'I didn\u2019t catch that. I\u2019m the built-in helper, not an AI model: I follow set requests like these.' }, { kind: 'list', items: HELP.slice(0, 5) }, { kind: 'fine', text: 'Type help to see everything, with examples to tap.' }, { kind: 'text', text: 'To ask anything in your own words, the panel needs a real AI model connected.', web: 'This web edition has the built-in helper only. Asking in your own words needs an AI model, which works in the copy that runs on your own computer.' }, { kind: 'button', label: 'How to connect one', run: 'brain' }];
   }
 }
 

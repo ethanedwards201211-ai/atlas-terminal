@@ -67,6 +67,10 @@ export class Alerts {
     if (changed) { this.keep(); this.draw(); }
   }
   keep() { this.list = this.list.slice(0, 40); store.set('alerts', this.list); this.bus.emit('alerts', this.list.filter((a) => !a.hit).length); }
+  /** For the assistant: the alerts still waiting to fire. */
+  waiting() { return this.list.filter((a) => !a.hit); }
+  /** For the assistant: remove every alert, or only one market's. Returns how many went. */
+  clear(id) { const before = this.list.length; this.list = id ? this.list.filter((a) => a.id !== id) : []; this.keep(); this.draw(); return before - this.list.length; }
   async askNotify() {
     if (!window.Notification) { this.err.textContent = 'This browser has no desktop notifications.'; return; }
     if (Notification.permission === 'default') await Notification.requestPermission();
